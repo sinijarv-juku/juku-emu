@@ -120,7 +120,10 @@ pub struct Fdc {
     found: Option<u8>,
     steps: u8,
     step_out: bool,
-    buf: Vec<u8>,
+    /// The bytes of a read or write: `buf_len` of them, a sector, an ID
+    /// field or up to a whole track. Allocated once, with the controller.
+    buf: Box<[u8; TRACK_BYTES]>,
+    buf_len: usize,
     pos: usize,
     // Drive control from 8255 #1 port C.
     motor_since: Option<u64>,
@@ -151,32 +154,36 @@ fn crc16(bytes: &[u8]) -> u16 {
     })
 }
 
-/// The raw MFM track as Read Track returns it.
-fn build_track(disk: Option<&Disk>, cyl: u8, side: u8) -> Vec<u8> {
+/// A zeroed buffer of a track's bytes, on the heap: zeroed there by the
+/// allocator, not copied from a zeroed array in the executable.
+fn track_buffer() -> Box<[u8; TRACK_BYTES]> {
+    vec![0; TRACK_BYTES].into_boxed_slice().try_into().unwrap()
+}
+
+/// Writes the raw MFM track as Read Track returns it into `t`, at the
+/// offsets above.
+fn build_track(t: &mut [u8; TRACK_BYTES], disk: Option<&Disk>, cyl: u8, side: u8) {
+    t.fill(0x4E);
     let Some(disk) = disk.filter(|d| d.has_track(cyl, side)) else {
-        return vec![0x4E; TRACK_BYTES];
+        return;
     };
-    let mut t = vec![0x4E; 32];
-    t.extend_from_slice(&[0xC2, 0xC2, 0xC2, 0xFC]);
-    t.extend_from_slice(&[0x4E; 32]);
+    t[32..36].copy_from_slice(&[0xC2, 0xC2, 0xC2, 0xFC]);
     for id in 1..=SECTORS {
-        let field = [0xA1, 0xA1, 0xA1, 0xFE, cyl, side, id, 2];
-        t.extend_from_slice(&[0; 12]);
-        t.extend_from_slice(&field);
-        t.extend_from_slice(&crc16(&field).to_be_bytes());
-        t.extend_from_slice(&[0x4E; 22]);
-        t.extend_from_slice(&[0; 12]);
-        let mut data = vec![0xA1, 0xA1, 0xA1, 0xFB];
-        data.extend_from_slice(disk.sector(cyl, side, id).unwrap_or(&[0; SECTOR_SIZE]));
-        let crc = crc16(&data);
-        t.extend_from_slice(&data);
-        t.extend_from_slice(&crc.to_be_bytes());
-        t.extend_from_slice(&[0x4E; 24]);
-        t.extend_from_slice(&[0xA1; 3]);
+        let s = &mut t[FIRST_SLOT + slot_of(id) * SLOT..][..SLOT];
+        s[..12].fill(0);
+        s[12..ID_START].copy_from_slice(&[0xA1, 0xA1, 0xA1, 0xFE]);
+        s[ID_START..ID_START + 4].copy_from_slice(&[cyl, side, id, 2]);
+        let crc = crc16(&s[12..ID_START + 4]);
+        s[ID_START + 4..ID_END].copy_from_slice(&crc.to_be_bytes());
+        s[DATA_START - 16..DATA_START - 4].fill(0);
+        s[DATA_START - 4..DATA_START].copy_from_slice(&[0xA1, 0xA1, 0xA1, 0xFB]);
+        let data = DATA_START..DATA_START + SECTOR_SIZE;
+        s[data.clone()].copy_from_slice(disk.sector(cyl, side, id).unwrap_or(&[0; SECTOR_SIZE]));
+        let crc = crc16(&s[DATA_START - 4..data.end]);
+        s[data.end..data.end + 2].copy_from_slice(&crc.to_be_bytes());
+        s[SLOT - 3..].fill(0xA1);
     }
-    t.resize(FORMATTED, 0x4E);
-    t.resize(TRACK_BYTES, 0);
-    t
+    t[FORMATTED..].fill(0);
 }
 
 impl Fdc {
@@ -199,7 +206,8 @@ impl Fdc {
             found: None,
             steps: 0,
             step_out: false,
-            buf: Vec::new(),
+            buf: track_buffer(),
+            buf_len: 0,
             pos: 0,
             motor_since: None,
             select: 0,
@@ -527,14 +535,15 @@ impl Fdc {
                 match self.cmd >> 4 {
                     0x8 | 0x9 => {
                         let disk = self.drives[self.select].disk.as_ref();
-                        self.buf = disk.and_then(|d| d.sector(cyl, side, id)).unwrap_or(&[0; SECTOR_SIZE]).to_vec();
+                        let sector = disk.and_then(|d| d.sector(cyl, side, id)).unwrap_or(&[0; SECTOR_SIZE]);
+                        self.buf[..SECTOR_SIZE].copy_from_slice(sector);
+                        self.buf_len = SECTOR_SIZE;
                         self.start_read(t + (DATA_START - ID_END) as u64 * BYTE);
                     }
                     0xC => {
-                        let mut id_field = vec![cyl, side, id, 2];
-                        let crc = crc16(&[&[0xA1, 0xA1, 0xA1, 0xFE][..], &id_field].concat());
-                        id_field.extend_from_slice(&crc.to_be_bytes());
-                        self.buf = id_field;
+                        let [high, low] = crc16(&[0xA1, 0xA1, 0xA1, 0xFE, cyl, side, id, 2]).to_be_bytes();
+                        self.buf[..6].copy_from_slice(&[cyl, side, id, 2, high, low]);
+                        self.buf_len = 6;
                         self.start_read(t);
                     }
                     _ => {
@@ -552,7 +561,7 @@ impl Fdc {
                 self.data = self.buf[self.pos];
                 self.drq = true;
                 self.pos += 1;
-                if self.pos < self.buf.len() {
+                if self.pos < self.buf_len {
                     self.next = t + BYTE;
                 } else {
                     self.op = Op::Finish;
@@ -565,21 +574,21 @@ impl Fdc {
                     self.status |= LOST_TR00;
                     self.finish(t);
                 } else {
-                    self.buf.clear();
+                    self.buf_len = 0;
                     self.op = Op::WriteBytes;
                     self.next = t + (DATA_START as u64 - ID_END as u64 - WRITE_DRQ_BYTES) * BYTE;
                 }
             }
             Op::WriteBytes => {
                 let byte = self.take_byte();
-                self.buf.push(byte);
-                if self.buf.len() < SECTOR_SIZE {
+                self.push(byte);
+                if self.buf_len < SECTOR_SIZE {
                     self.drq = true;
                     self.next = t + BYTE;
                 } else {
                     let (cyl, side, id) = (self.drives[self.select].cyl, self.side, self.found.unwrap_or(0));
                     if let Some(disk) = self.drives[self.select].disk.as_mut() {
-                        disk.write_sector(cyl, side, id, &self.buf);
+                        disk.write_sector(cyl, side, id, &self.buf[..SECTOR_SIZE]);
                     }
                     self.op = Op::Finish;
                     self.next = t + 3 * BYTE;
@@ -588,15 +597,16 @@ impl Fdc {
             Op::TrackWait => {
                 if self.cmd >> 4 == 0xE {
                     let d = &self.drives[self.select];
-                    self.buf = build_track(d.disk.as_ref(), d.cyl, self.side);
+                    build_track(&mut self.buf, d.disk.as_ref(), d.cyl, self.side);
+                    self.buf_len = TRACK_BYTES;
                     self.start_read(t + BYTE);
                 } else if self.drq {
                     self.drq = false;
                     self.status |= LOST_TR00;
                     self.finish(t);
                 } else {
-                    self.buf.clear();
-                    self.buf.push(self.data);
+                    self.buf_len = 0;
+                    self.push(self.data);
                     self.drq = true;
                     self.op = Op::TrackBytes;
                     self.next = t + BYTE;
@@ -604,8 +614,8 @@ impl Fdc {
             }
             Op::TrackBytes => {
                 let byte = self.take_byte();
-                self.buf.push(byte);
-                if self.buf.len() < TRACK_BYTES {
+                self.push(byte);
+                if self.buf_len < TRACK_BYTES {
                     self.drq = true;
                     self.next = t + BYTE;
                 } else {
@@ -627,6 +637,12 @@ impl Fdc {
                 }
             }
         }
+    }
+
+    /// Adds a byte the CPU wrote to `buf`.
+    fn push(&mut self, byte: u8) {
+        self.buf[self.buf_len] = byte;
+        self.buf_len += 1;
     }
 
     fn start_read(&mut self, first_byte: u64) {
@@ -689,7 +705,7 @@ impl Fdc {
     /// FE = ID mark, FB/F8 = data mark) that the image geometry can hold.
     fn commit_track(&mut self) {
         let (cyl, side) = (self.drives[self.select].cyl, self.side);
-        let raw = std::mem::take(&mut self.buf);
+        let raw = &self.buf[..std::mem::take(&mut self.buf_len)];
         let Some(disk) = self.drives[self.select].disk.as_mut() else { return };
         let mut i = 0;
         while i + 8 <= raw.len() {
@@ -741,7 +757,7 @@ impl Fdc {
         w.u64(self.next);
         w.u64(self.deadline);
         w.opt_u8(self.found);
-        w.blob(&self.buf);
+        w.blob(&self.buf[..self.buf_len]);
         w.u32(self.pos as u32);
         w.opt_u64(self.motor_since);
         w.u8(self.select as u8);
@@ -759,18 +775,23 @@ impl Fdc {
         let op = *OPS.get(r.u8()? as usize)?;
         let (next, deadline) = (r.u64()?, r.u64()?);
         let found = r.opt_u8()?;
-        let buf = r.blob()?.to_vec();
+        let bytes = r.blob()?;
+        let mut buf = track_buffer();
+        buf.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        let buf_len = bytes.len();
         let pos = r.u32()? as usize;
         let motor_since = r.opt_u64()?;
         let select = r.u8()? as usize;
         let format_errors = r.u32()?;
-        // The states the command steps index `buf` in. Outside ReadBytes
-        // `pos` is left over from the last read.
+        // The states the command steps index `buf` in, and those that add a
+        // byte to it. Outside ReadBytes `pos` is left over from the last
+        // read.
         let ok = side <= 1
             && select <= 1
-            && buf.len() <= TRACK_BYTES
-            && (op != Op::ReadBytes || pos < buf.len())
-            && (op != Op::Finish || cmd >> 4 != 0xC || !buf.is_empty())
+            && (op != Op::ReadBytes || pos < buf_len)
+            && (op != Op::Finish || cmd >> 4 != 0xC || buf_len > 0)
+            && (op != Op::WriteBytes || buf_len < SECTOR_SIZE)
+            && (op != Op::TrackBytes || buf_len < TRACK_BYTES)
             && motor_since.is_none_or(|t| t <= now);
         ok.then_some(Fdc {
             drives,
@@ -791,6 +812,7 @@ impl Fdc {
             steps,
             step_out,
             buf,
+            buf_len,
             pos,
             motor_since,
             select,
