@@ -114,12 +114,12 @@ static void drawLabel(NSString *text, const CGFloat *f, uint32_t fill, uint32_t 
     [text drawAtPoint:NSMakePoint(NSMidX(chip) - width / 2, baseline - [font ascender]) withAttributes:attributes];
 }
 
-// Replays a picture in the current context, already scaled to drawing
-// units, y down. `label` gives a keycap's Mac key label.
-static void drawPicture(NSData *picture, NSString *(^label)(NSInteger index))
+// Replays the `length` bytes of a picture in the current context, already
+// scaled to drawing units, y down. `label` gives a keycap's Mac key label.
+static void drawPicture(const uint8_t *picture, size_t length, NSString *(^label)(NSInteger index))
 {
     CGContextRef context = [[NSGraphicsContext currentContext] CGContext];
-    PictureReader r = { [picture bytes], (const uint8_t *)[picture bytes] + [picture length] };
+    PictureReader r = { picture, picture + length };
     CGMutablePathRef path = CGPathCreateMutable();
     uint8_t op;
 
@@ -376,7 +376,7 @@ static NSSize keyboardSize(void)
     [NSGraphicsContext saveGraphicsState];
     [fitTransform([self bounds], keyboardSize()) concat];
     __weak KeyboardView *weakSelf = self;
-    drawPicture([_picture subdataWithRange:NSMakeRange(0, length)], ^NSString *(NSInteger index) {
+    drawPicture([_picture bytes], length, ^NSString *(NSInteger index) {
         return [weakSelf tagAtIndex:index];
     });
     [NSGraphicsContext restoreGraphicsState];
@@ -600,7 +600,7 @@ static NSSize keyboardSize(void)
     }
 
     [fitTransform([self bounds], _size) concat];
-    drawPicture(_picture, nil);
+    drawPicture([_picture bytes], [_picture length], nil);
 }
 
 @end

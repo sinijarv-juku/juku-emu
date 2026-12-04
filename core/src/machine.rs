@@ -1020,7 +1020,7 @@ impl System {
     /// at their own times whenever it is advanced.
     fn drive_sounds(&mut self, t: u64) {
         self.fdc.advance(t);
-        for (at, event) in self.fdc.sounds.drain(..) {
+        for &(at, event) in self.fdc.take_sounds() {
             self.speaker.drive_event(at.min(t), event, true);
         }
     }

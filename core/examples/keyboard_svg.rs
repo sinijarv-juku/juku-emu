@@ -28,12 +28,14 @@ fn main() {
     }
 
     let labeled: Vec<bool> = KEYCAPS.iter().map(|k| !k.top.is_empty()).collect();
-    let picture = drawing::keyboard(&KeyboardState { down: &down, labeled: &labeled, hover: None });
+    let mut picture = Vec::new();
+    let length = drawing::draw_into(&mut picture, |out| drawing::keyboard(&KeyboardState { down: &down, labeled: &labeled, hover: None }, out));
+    picture.truncate(length);
     let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}">"#);
     let mut path = String::new();
     let mut gradients = 0;
 
-    for op in drawing::ops(&picture.bytes) {
+    for op in drawing::ops(&picture) {
         match op {
             Op::Background(c) => {
                 let _ = write!(svg, r#"<rect width="100%" height="100%" fill="{}"/>"#, color(c));
@@ -110,5 +112,5 @@ fn main() {
 
     svg.push_str("</svg>\n");
     std::fs::write(&out, svg).unwrap();
-    println!("{out}: {} bytes of commands", picture.bytes.len());
+    println!("{out}: {} bytes of commands", picture.len());
 }

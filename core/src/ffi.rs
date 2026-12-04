@@ -337,48 +337,45 @@ pub unsafe extern "C" fn juku_keyboard_size(width: *mut f32, height: *mut f32) {
     }
 }
 
-/// Copies `bytes` to `out` if they fit in `capacity`; returns their length.
+/// `out`'s `capacity` bytes as a slice; none if `out` is null.
 ///
 /// # Safety
-/// `out` must be valid for `capacity` bytes of writes.
-unsafe fn copy_out(bytes: &[u8], out: *mut u8, capacity: usize) -> usize {
-    if bytes.len() <= capacity && !out.is_null() {
-        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) };
-    }
-
-    bytes.len()
+/// `out` must be null or valid for `capacity` bytes of writes, for `'a`.
+unsafe fn out_bytes<'a>(out: *mut u8, capacity: usize) -> &'a mut [u8] {
+    if out.is_null() { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(out, capacity) } }
 }
 
 /// Draws the keyboard (`keyboard::drawing`) into `out`: `down` and
 /// `labeled` hold a flag per keycap, `hover` is a keycap index or −1.
-/// Returns the picture's length; if it is more than `capacity`, nothing is
-/// written, and the caller tries again with a larger buffer.
+/// Returns the picture's length; if it is more than `capacity`, only the
+/// start of it is written, and the caller draws again into a buffer that
+/// long.
 ///
 /// # Safety
 /// `down` and `labeled` must hold `juku_keycap_count()` flags; `out` must be
-/// valid for `capacity` bytes of writes.
+/// null or valid for `capacity` bytes of writes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn juku_keyboard_picture(down: *const bool, labeled: *const bool, hover: i32, out: *mut u8, capacity: usize) -> usize {
     use crate::keyboard::drawing::{KeyboardState, keyboard};
     let n = crate::keyboard::layout::KEYCAPS.len();
     let (down, labeled) = unsafe { (core::slice::from_raw_parts(down, n), core::slice::from_raw_parts(labeled, n)) };
-    let picture = keyboard(&KeyboardState { down, labeled, hover: usize::try_from(hover).ok() });
-    unsafe { copy_out(&picture.bytes, out, capacity) }
+    keyboard(&KeyboardState { down, labeled, hover: usize::try_from(hover).ok() }, unsafe { out_bytes(out, capacity) })
 }
 
 /// Draws keycap `index` alone into `out`, as `juku_keyboard_picture` does,
 /// and gives the picture's size. Returns 0 if there is no such keycap.
 ///
 /// # Safety
-/// `out` must be valid for `capacity` bytes of writes, `width` and `height`
-/// for writes.
+/// `out` must be null or valid for `capacity` bytes of writes, `width` and
+/// `height` valid for writes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn juku_keycap_picture(index: usize, out: *mut u8, capacity: usize, width: *mut f32, height: *mut f32) -> usize {
-    let Some((picture, w, h)) = crate::keyboard::drawing::keycap_alone(index) else { return 0 };
+    use crate::keyboard::drawing::{keycap_alone, keycap_alone_size};
+    let Some((w, h)) = keycap_alone_size(index) else { return 0 };
     unsafe {
         width.write(w);
         height.write(h);
-        copy_out(&picture.bytes, out, capacity)
+        keycap_alone(index, out_bytes(out, capacity))
     }
 }
 

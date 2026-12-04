@@ -107,6 +107,8 @@ struct KeyboardWindow {
     tracking: bool,
     /// The key the strip keeps after the pointer left it.
     lingering: Option<usize>,
+    /// The keyboard's picture, drawn into again at each draw.
+    picture: Vec<u8>,
 }
 
 thread_local! {
@@ -243,6 +245,7 @@ fn create(owner: HWND) -> Option<HWND> {
         hover_segment: None,
         tracking: false,
         lingering: None,
+        picture: Vec::new(),
     };
     window.update_tags();
     WINDOW.with_borrow_mut(|w| *w = Some(window));
@@ -769,8 +772,12 @@ impl KeyboardWindow {
         }
 
         // The key, larger, on a piece of the opening.
-        if let Some((picture, width, height)) = self.shown.and_then(drawing::keycap_alone) {
-            replay(g, target, &picture.bytes, l.preview, &fit(l.preview, (width, height)), &|_| None)?;
+        if let Some(index) = self.shown
+            && let Some(size) = drawing::keycap_alone_size(index)
+        {
+            let mut picture = Vec::new();
+            let length = drawing::draw_into(&mut picture, |out| drawing::keycap_alone(index, out));
+            replay(g, target, &picture[..length], l.preview, &fit(l.preview, size), &|_| None)?;
         }
 
         let [name, line, meta] = self.strip_lines();
@@ -893,14 +900,15 @@ impl KeyboardWindow {
         let hwnd_target = self.render_target()?;
         let target: &ID2D1RenderTarget = &hwnd_target;
         let labeled: Vec<bool> = (0..KEYS).map(|i| self.tag_shown(i)).collect();
-        let picture = drawing::keyboard(&KeyboardState { down: &self.down, labeled: &labeled, hover: self.hover });
+        let state = KeyboardState { down: &self.down, labeled: &labeled, hover: self.hover };
+        let length = drawing::draw_into(&mut self.picture, |out| drawing::keyboard(&state, out));
         let keyboard = self.keyboard_rect();
 
         unsafe {
             target.BeginDraw();
             let brush = target.CreateSolidColorBrush(&color(0), None)?;
             target.PushAxisAlignedClip(&keyboard, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            let drawn = replay(&self.graphics, target, &picture.bytes, keyboard, &self.keyboard_transform(), &|i| {
+            let drawn = replay(&self.graphics, target, &self.picture[..length], keyboard, &self.keyboard_transform(), &|i| {
                 self.tags.get(i as usize).cloned().flatten()
             });
             target.PopAxisAlignedClip();

@@ -153,30 +153,46 @@ pub enum Op {
     Label(Label),
 }
 
-/// A picture being drawn: the commands as bytes.
-#[derive(Clone, Debug, Default)]
-pub struct Picture {
-    pub bytes: Vec<u8>,
+/// A picture being drawn: its commands as bytes, written into a buffer the
+/// front-end keeps between draws, so drawing allocates nothing. `len`
+/// counts every byte of the picture, also those that did not fit, so that a
+/// front-end whose buffer is too short learns how long to make it.
+struct Picture<'a> {
+    out: &'a mut [u8],
+    len: usize,
 }
 
-impl Picture {
+impl<'a> Picture<'a> {
+    fn new(out: &'a mut [u8]) -> Picture<'a> {
+        Picture { out, len: 0 }
+    }
+
+    /// Adds `bytes` to the picture, writing them if they fit.
+    fn put(&mut self, bytes: &[u8]) {
+        if let Some(to) = self.out.get_mut(self.len..self.len + bytes.len()) {
+            to.copy_from_slice(bytes);
+        }
+
+        self.len += bytes.len();
+    }
+
     fn op(&mut self, op: u8, numbers: &[f32]) {
-        self.bytes.push(op);
+        self.put(&[op]);
 
         for n in numbers {
-            self.bytes.extend_from_slice(&n.to_le_bytes());
+            self.put(&n.to_le_bytes());
         }
     }
 
     fn color(&mut self, color: u32) {
-        self.bytes.extend_from_slice(&color.to_le_bytes());
+        self.put(&color.to_le_bytes());
     }
 
     fn stops(&mut self, stops: &[(f32, u32)]) {
-        self.bytes.push(stops.len() as u8);
+        self.put(&[stops.len() as u8]);
 
         for &(offset, color) in stops {
-            self.bytes.extend_from_slice(&offset.to_le_bytes());
+            self.put(&offset.to_le_bytes());
             self.color(color);
         }
     }
@@ -223,11 +239,11 @@ impl Picture {
     }
 
     fn label(&mut self, l: &Label) {
-        self.bytes.push(op::LABEL);
-        self.bytes.extend_from_slice(&l.index.to_le_bytes());
+        self.put(&[op::LABEL]);
+        self.put(&l.index.to_le_bytes());
 
         for n in [l.center_x, l.top, l.height, l.max_width, l.font_size, l.radius, l.padding] {
-            self.bytes.extend_from_slice(&n.to_le_bytes());
+            self.put(&n.to_le_bytes());
         }
 
         self.color(l.fill);
@@ -666,10 +682,12 @@ pub struct KeyboardState<'a> {
     pub hover: Option<usize>,
 }
 
-/// The whole keyboard: the ivory case, the opening the keys sit in, the
-/// badge and the keycaps.
-pub fn keyboard(state: &KeyboardState) -> Picture {
-    let mut p = Picture { bytes: Vec::with_capacity(96 * 1024) };
+/// Draws the whole keyboard into `out`: the ivory case, the opening the keys
+/// sit in, the badge and the keycaps. Returns the picture's length; if that
+/// is more than `out`'s, only the commands that fit are written, and the
+/// picture is drawn again into a buffer that long ([`draw_into`]).
+pub fn keyboard(state: &KeyboardState, out: &mut [u8]) -> usize {
+    let mut p = Picture::new(out);
     p.background(CASE);
 
     let mut rows: [Option<Rect>; ROWS as usize] = [None; ROWS as usize];
@@ -698,20 +716,41 @@ pub fn keyboard(state: &KeyboardState) -> Picture {
         keycap(&mut p, k, key_rect(k), down, state.hover == Some(i), label);
     }
 
-    p
+    p.len
 }
 
-/// One keycap on a piece of the opening, for a picture of the key alone,
-/// and the picture's width and height. The space bar is cut to three keys.
-pub fn keycap_alone(index: usize) -> Option<(Picture, f32, f32)> {
+/// The width and height of [`keycap_alone`]'s picture of keycap `index`, or
+/// `None` if there is no such keycap. The space bar is cut to three keys.
+pub fn keycap_alone_size(index: usize) -> Option<(f32, f32)> {
     let k = KEYCAPS.get(index)?;
-    let width = k.width.min(12) as f32 * QUARTER + 8.0;
-    let height = UNIT + 8.0;
-    let mut p = Picture::default();
+    Some((k.width.min(12) as f32 * QUARTER + 8.0, UNIT + 8.0))
+}
+
+/// Draws keycap `index` alone, on a piece of the opening, into `out`, as
+/// [`keyboard`] draws the whole keyboard, and returns the picture's length:
+/// 0 if there is no such keycap.
+pub fn keycap_alone(index: usize, out: &mut [u8]) -> usize {
+    let (Some(k), Some((width, height))) = (KEYCAPS.get(index), keycap_alone_size(index)) else { return 0 };
+    let mut p = Picture::new(out);
     p.rounded_rect(Rect { x: 0.0, y: 0.0, w: width, h: height }, 6.0);
     p.fill(WELL);
     keycap(&mut p, k, Rect { x: 4.0, y: 4.0, w: width - 8.0, h: UNIT }, false, false, None);
-    Some((p, width, height))
+    p.len
+}
+
+/// Draws a picture with `draw` ([`keyboard`], [`keycap_alone`]) into
+/// `buffer`, lengthened first if the picture did not fit, and returns its
+/// length: the picture is `&buffer[..length]`. A buffer kept between draws
+/// is allocated only while the picture grows.
+pub fn draw_into(buffer: &mut Vec<u8>, mut draw: impl FnMut(&mut [u8]) -> usize) -> usize {
+    let length = draw(buffer.as_mut_slice());
+
+    if length > buffer.len() {
+        buffer.resize(length, 0);
+        draw(buffer.as_mut_slice());
+    }
+
+    length
 }
 
 /// The keycap at a point of the picture, as its index in [`KEYCAPS`].
@@ -722,6 +761,30 @@ pub fn keycap_at(x: f32, y: f32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture drawn with `draw`, as long as it is.
+    fn drawn(draw: impl FnMut(&mut [u8]) -> usize) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        let length = draw_into(&mut buffer, draw);
+        buffer.truncate(length);
+        buffer
+    }
+
+    #[test]
+    fn a_short_buffer_gets_the_length_and_a_whole_one_the_picture() {
+        let none = vec![false; KEYCAPS.len()];
+        let draw = |out: &mut [u8]| keyboard(&KeyboardState { down: &none, labeled: &none, hover: None }, out);
+        let whole = drawn(draw);
+        let mut short = vec![0; whole.len() / 2];
+        assert_eq!(draw(&mut short), whole.len());
+        assert!(whole.starts_with(&short[..short.len() - 4]), "what fits is the picture's start");
+        let mut buffer = vec![0; whole.len() + 10];
+        assert_eq!(draw_into(&mut buffer, draw), whole.len());
+        assert_eq!(buffer.len(), whole.len() + 10, "a long enough buffer is kept as it is");
+        assert_eq!(&buffer[..whole.len()], &whole[..]);
+        assert!(keycap_alone(KEYCAPS.len(), &mut []) == 0 && keycap_alone_size(KEYCAPS.len()).is_none());
+        assert!(drawn(|out| keycap_alone(0, out)).starts_with(&[op::MOVE]));
+    }
 
     #[test]
     fn every_legend_has_letters() {
@@ -748,8 +811,8 @@ mod tests {
         let mut down = vec![false; n];
         down[3] = true;
         let labeled = vec![true; n];
-        let p = keyboard(&KeyboardState { down: &down, labeled: &labeled, hover: Some(10) });
-        let ops: Vec<Op> = ops(&p.bytes).collect();
+        let p = drawn(|out| keyboard(&KeyboardState { down: &down, labeled: &labeled, hover: Some(10) }, out));
+        let ops: Vec<Op> = ops(&p).collect();
         assert_eq!(ops[0], Op::Background(CASE));
         assert_eq!(ops.iter().filter(|o| matches!(o, Op::Label(_))).count(), n);
 
@@ -768,24 +831,24 @@ mod tests {
 
         // Every byte is read: the last command ends the picture.
         let mut end = 0;
-        let mut reader = Reader { bytes: &p.bytes, at: 0 };
+        let mut reader = Reader { bytes: &p, at: 0 };
 
         while reader.op().is_some() {
             end = reader.at;
         }
 
-        assert_eq!(end, p.bytes.len(), "the whole picture is commands");
+        assert_eq!(end, p.len(), "the whole picture is commands");
     }
 
     #[test]
     fn state_changes_the_picture() {
         let n = KEYCAPS.len();
         let none = vec![false; n];
-        let base = keyboard(&KeyboardState { down: &none, labeled: &none, hover: None }).bytes;
+        let base = drawn(|out| keyboard(&KeyboardState { down: &none, labeled: &none, hover: None }, out));
         let mut down = none.clone();
         down[0] = true;
-        assert_ne!(base, keyboard(&KeyboardState { down: &down, labeled: &none, hover: None }).bytes);
-        assert_ne!(base, keyboard(&KeyboardState { down: &none, labeled: &none, hover: Some(0) }).bytes);
+        assert_ne!(base, drawn(|out| keyboard(&KeyboardState { down: &down, labeled: &none, hover: None }, out)));
+        assert_ne!(base, drawn(|out| keyboard(&KeyboardState { down: &none, labeled: &none, hover: Some(0) }, out)));
     }
 
     #[test]

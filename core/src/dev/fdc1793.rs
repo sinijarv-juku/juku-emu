@@ -133,8 +133,9 @@ pub struct Fdc {
     /// Sectors from Write Track that the image cannot hold.
     pub format_errors: u32,
     /// What the drives did that makes a sound, with its time, for the
-    /// machine to take (spec §4.5).
-    pub sounds: Vec<(u64, DriveEvent)>,
+    /// machine to take (spec §4.5): `sound_count` of them.
+    sounds: [(u64, DriveEvent); MAX_SOUNDS],
+    sound_count: usize,
 }
 
 impl Default for Fdc {
@@ -214,15 +215,50 @@ impl Fdc {
             side: 0,
             fm: false,
             format_errors: 0,
-            sounds: Vec::new(),
+            sounds: [(0, DriveEvent::Access); MAX_SOUNDS],
+            sound_count: 0,
         }
     }
 
-    /// MR input: abandons any command. Drives and disks are untouched.
+    /// MR input: abandons any command, leaving the controller as `new` makes
+    /// it. Drives and disks are untouched, and so are the sounds not yet
+    /// taken and the buffer, whose bytes count only up to `buf_len`: it is
+    /// kept, not allocated again. Every field is named, so that a new one
+    /// cannot be left out.
     pub fn reset(&mut self) {
-        let drives = std::mem::take(&mut self.drives);
-        let sounds = std::mem::take(&mut self.sounds);
-        *self = Fdc { drives, sounds, ..Fdc::new() };
+        let Fdc {
+            drives: _,
+            track,
+            sector,
+            data,
+            cmd,
+            status,
+            busy,
+            drq,
+            intrq,
+            type1,
+            head_loaded,
+            op,
+            next,
+            deadline,
+            found,
+            steps,
+            step_out,
+            buf: _,
+            buf_len,
+            pos,
+            motor_since,
+            select,
+            side,
+            fm,
+            format_errors,
+            sounds: _,
+            sound_count: _,
+        } = self;
+        (*track, *sector, *data, *cmd, *status, *steps, *side) = (0, 1, 0, 0, 0, 0, 0);
+        (*busy, *drq, *intrq, *type1, *head_loaded, *step_out, *fm) = (false, false, false, true, false, false, false);
+        (*op, *next, *deadline, *found) = (Op::Idle, u64::MAX, 0, None);
+        (*buf_len, *pos, *motor_since, *select, *format_errors) = (0, 0, None, 0, 0);
     }
 
     /// Drive control lines (8255 #1 PC2–PC6, MD §10.3): the shared motor
@@ -245,9 +281,16 @@ impl Fdc {
 
     /// Keeps a drive sound for the machine, which takes them as it goes.
     fn sound(&mut self, now: u64, event: DriveEvent) {
-        if self.sounds.len() < MAX_SOUNDS {
-            self.sounds.push((now, event));
+        if self.sound_count < MAX_SOUNDS {
+            self.sounds[self.sound_count] = (now, event);
+            self.sound_count += 1;
         }
+    }
+
+    /// The drive sounds kept since the machine last took them, oldest first;
+    /// they are then gone from here.
+    pub fn take_sounds(&mut self) -> &[(u64, DriveEvent)] {
+        &self.sounds[..std::mem::take(&mut self.sound_count)]
     }
 
     /// The selected drive: none while the motor/enable line is off.
@@ -476,15 +519,15 @@ impl Fdc {
             if !disk.has_track(d.cyl, side) {
                 return None;
             }
-            let ids: Vec<u8> = if read_address {
-                (1..=SECTORS).collect()
+            let ids = if read_address {
+                1..=SECTORS
             } else if d.cyl == self.track && side_ok && (1..=SECTORS).contains(&wanted) {
-                vec![wanted]
+                wanted..=wanted
             } else {
-                vec![]
+                return None;
             };
             let rev = now / REV_CYCLES * REV_CYCLES;
-            ids.into_iter()
+            ids
                 .map(|id| {
                     let t = rev + (FIRST_SLOT + slot_of(id) * SLOT + offset) as u64 * BYTE;
                     (if t <= now { t + REV_CYCLES } else { t }, id)
@@ -819,7 +862,8 @@ impl Fdc {
             side,
             fm,
             format_errors,
-            sounds: Vec::new(),
+            sounds: [(0, DriveEvent::Access); MAX_SOUNDS],
+            sound_count: 0,
         })
     }
 }
@@ -909,6 +953,26 @@ mod tests {
         }
         assert!(OPS.iter().all(|op| ops.contains(op)), "{ops:?}");
         assert_eq!(f.drives[0].disk.as_ref().unwrap().sector(5, 0, 4).unwrap()[0], 0x5A);
+    }
+
+    #[test]
+    fn reset_leaves_the_controller_as_new() {
+        let controller = |f: &Fdc| {
+            let mut w = Writer::new();
+            f.save(&mut w);
+            w.into_bytes()
+        };
+        let (mut f, mut now) = fdc_ready();
+        // In the middle of reading a sector, with bytes in the buffer.
+        f.write(now, 2, 3);
+        f.write(now, 0, 0x80);
+        for _ in 0..10 {
+            read_data(&mut f, &mut now);
+        }
+        assert!(f.busy() && f.buf_len > 0);
+        f.reset();
+        assert_eq!(controller(&f), controller(&Fdc::new()));
+        assert!(f.drives[0].disk.is_some(), "the disk stays in");
     }
 
     #[test]
