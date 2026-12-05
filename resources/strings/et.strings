@@ -151,6 +151,10 @@
 "Expansion ROM:" = "Laiendus-ROM:";
 "None" = "Puudub";
 "Start it with A at the * prompt. Changing it restarts the machine." = "Käivita see käsuga A viiba * juures. Muutmine käivitab masina uuesti.";
+"RAM Disk Card" = "RAM-ketta kaart";
+"RAM Disk:" = "RAM-ketas:";
+"192 KB Card" = "192 KB kaart";
+"EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine." = "EKDOS 2.29 ja 2.30 kasutavad seda kettana C:. Muutmine käivitab masina uuesti.";
 "Timer T3.2:" = "Taimer T3.2:";
 "Clock at 1.23 MHz" = "Taktsagedus 1,23 MHz";
 "RDEM needs it, but the RomBios stopwatch then runs too fast." = "RDEM vajab seda, kuid RomBiosi stopper käib siis liiga kiiresti.";
@@ -235,6 +239,7 @@
 "&Power Cycle" = "Lülita &välja ja sisse";
 "&System ROM" = "&Süsteemi-ROM";
 "&Expansion ROM" = "La&iendus-ROM";
+"&RAM Disk Card" = "RA&M-ketta kaart";
 "&Pause" = "&Paus";
 "&Warp Speed" = "&Turbokiirus";
 "&Insert…" = "&Sisesta…";

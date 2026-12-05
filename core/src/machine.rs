@@ -29,13 +29,25 @@ pub const CYCLES_PER_FRAME: u64 = 313 * CYCLES_PER_LINE;
 pub const ROM_SIZE: usize = 0x4000;
 pub const RAM_SIZE: usize = 0x10000;
 
+/// The RAM disk card (MD §3.5): its pages 1–6, 32 KB each.
+pub const RAM_DISK_SIZE: usize = RAM_DISK_PAGES * RAM_DISK_PAGE;
+const RAM_DISK_PAGES: usize = 6;
+const RAM_DISK_PAGE: usize = 0x8000;
+/// The page the RomBios latches to close the card, and the one a reset
+/// leaves latched.
+const RAM_DISK_CLOSED: u8 = 7;
+/// PA5 latches PA0–PA2 as the card's page.
+const RAM_DISK_STROBE: u8 = 0x20;
+
 // Layout of `System::mem`: RAM, ROM, the external window (the expansion ROM,
-// FFh where there is none), then one page that swallows writes.
+// FFh where there is none), one page that swallows writes, then the RAM disk
+// card's pages.
 const PAGE: usize = 0x400;
 const ROM_OFS: usize = RAM_SIZE;
 const EXP_OFS: usize = ROM_OFS + ROM_SIZE;
 const SINK_OFS: usize = EXP_OFS + expansion::WINDOW_SIZE;
-const MEM_SIZE: usize = SINK_OFS + PAGE;
+const DISK_OFS: usize = SINK_OFS + PAGE;
+const MEM_SIZE: usize = DISK_OFS + RAM_DISK_SIZE;
 
 /// The key click (MD §14.6): unless CONCH bit 7 is set, the keyboard handler
 /// sets the quiet volume and jumps into BLEEP with a 2 kHz tone. RomBios
@@ -125,6 +137,11 @@ struct System {
     read_map: [usize; 64],
     write_map: [usize; 64],
     mode: u8,
+    /// The RAM disk card is plugged in (MD §3.5).
+    ram_disk: bool,
+    /// The card's page, latched from PA0–PA2 while PA5 is high: pages 1–6
+    /// are open at 4000–BFFF, the others leave the card closed.
+    ram_disk_page: u8,
     /// Emulated time in CPU cycles since power-on.
     cycles: u64,
     /// Time up to which `run_cycles` has been asked to run.
@@ -222,6 +239,8 @@ impl Machine {
                 read_map: [0; 64],
                 write_map: [0; 64],
                 mode: 0,
+                ram_disk: false,
+                ram_disk_page: RAM_DISK_CLOSED,
                 cycles: 0,
                 target: 0,
                 frame_cycle: 0,
@@ -285,15 +304,32 @@ impl Machine {
         self.reset(true);
     }
 
-    /// Warm reset (the RESET button) keeps RAM and the timers; cold reset is
-    /// a power cycle.
+    /// Plugs in the RAM disk card (MD §3.5) or takes it out. A change
+    /// cold-starts the machine: the card sits on the I-41 bus and is changed
+    /// with the power off, so it starts empty. Disks stay in their drives.
+    pub fn set_ram_disk(&mut self, on: bool) {
+        if on != self.sys.ram_disk {
+            self.sys.ram_disk = on;
+            self.reset(true);
+        }
+    }
+
+    /// The RAM disk card's pages 1–6, or `None` with no card plugged in.
+    pub fn ram_disk(&self) -> Option<&[u8]> {
+        self.sys.ram_disk.then(|| &self.sys.mem[DISK_OFS..])
+    }
+
+    /// Warm reset (the RESET button) keeps RAM, the RAM disk's contents and
+    /// the timers; cold reset is a power cycle. Both close the RAM disk.
     pub fn reset(&mut self, cold: bool) {
         if let Some(d) = &mut self.debug {
             d.forget();
         }
         let s = &mut self.sys;
+        s.ram_disk_page = RAM_DISK_CLOSED;
         if cold {
             s.mem[..RAM_SIZE].fill(0);
+            s.mem[DISK_OFS..].fill(0);
             s.pic = Pic::new();
             s.pit = [Pit::new(), Pit::new(), Pit::new()];
             s.mouse = Mouse::new();
@@ -584,8 +620,9 @@ impl Machine {
         self.sys.mem[addr as usize] = val;
     }
 
-    /// Writes memory as the CPU would in the present mode, without timing: a
-    /// write to the external window in mode 2 is dropped (for the debugger).
+    /// Writes memory as the CPU would in the present mode and RAM disk page,
+    /// without timing: a write to the external window in mode 2 is dropped
+    /// (for the debugger).
     pub fn store(&mut self, addr: u16, val: u8) {
         let s = &mut self.sys;
         s.mem[s.write_map[(addr >> 10) as usize] + (addr as usize & (PAGE - 1))] = val;
@@ -619,6 +656,8 @@ struct Restored<'a> {
     rom: Vec<u8>,
     click_off: bool,
     expansion: Vec<u8>,
+    /// The RAM disk card's latched page and pages, if it is plugged in.
+    ram_disk: Option<(u8, Vec<u8>)>,
     pic: Pic,
     pit: [Pit; 3],
     ppi1: Ppi,
@@ -704,7 +743,7 @@ impl Machine {
 
     fn sections(&self) -> Vec<([u8; 4], Vec<u8>)> {
         let s = &self.sys;
-        vec![
+        let mut list = vec![
             section(*b"SYS ", |w| {
                 w.u8(s.mode);
                 w.u64(s.cycles);
@@ -750,7 +789,15 @@ impl Machine {
                 w.packed(r.front);
                 w.packed(r.back);
             }),
-        ]
+        ];
+        // Only with the card plugged in: a snapshot without it has no card.
+        if let Some(pages) = self.ram_disk() {
+            list.push(section(*b"RDSK", |w| {
+                w.u8(s.ram_disk_page);
+                w.packed(pages);
+            }));
+        }
+        list
     }
 
     /// Restores a snapshot file made by [`Machine::save_snapshot`]. On
@@ -815,6 +862,14 @@ impl Machine {
             rom,
             click_off,
             expansion: read_section(s, b"EXPN", |r| r.packed(expansion::WINDOW_SIZE))?,
+            ram_disk: match s.get(b"RDSK") {
+                None => None,
+                Some(_) => Some(read_section(s, b"RDSK", |r| {
+                    let page = r.u8()?;
+                    let pages = r.packed(RAM_DISK_SIZE).filter(|p| p.len() == RAM_DISK_SIZE)?;
+                    (page < 8).then_some((page, pages))
+                })?),
+            },
             pic: read_section(s, b"PIC ", Pic::load)?,
             pit: [
                 read_section(s, b"PIT1", Pit::load)?,
@@ -847,6 +902,17 @@ impl Machine {
         let window = &mut s.mem[EXP_OFS..SINK_OFS];
         window.fill(0xFF);
         window[..r.expansion.len()].copy_from_slice(&r.expansion);
+        s.ram_disk = r.ram_disk.is_some();
+        match &r.ram_disk {
+            Some((page, pages)) => {
+                s.ram_disk_page = *page;
+                s.mem[DISK_OFS..].copy_from_slice(pages);
+            }
+            None => {
+                s.ram_disk_page = RAM_DISK_CLOSED;
+                s.mem[DISK_OFS..].fill(0);
+            }
+        }
         s.cycles = r.cycles;
         s.target = r.cycles;
         s.frame_cycle = r.frame_cycle;
@@ -885,13 +951,26 @@ impl System {
     /// Addressing mode = PPI #1 PC1..0 (MD §3.2).
     fn set_mode(&mut self, mode: u8) {
         self.mode = mode;
+        self.remap();
+    }
+
+    /// Works out the memory map from the mode and the RAM disk page. An open
+    /// page takes the place of the board's RAM at 4000–BFFF (MD §3.5); mode
+    /// 2's external window stays the expansion ROM's.
+    fn remap(&mut self) {
+        let open = (self.ram_disk && (1..=RAM_DISK_PAGES as u8).contains(&self.ram_disk_page))
+            .then(|| DISK_OFS + (self.ram_disk_page as usize - 1) * RAM_DISK_PAGE);
         for p in 0..64 {
             let ram = p * PAGE;
-            let (r, w) = match mode {
+            let window = (16..48).contains(&p);
+            let (r, w) = match self.mode {
                 0 if p < 16 => (ROM_OFS + ram, ram),
                 1 | 2 if p >= 54 => (ROM_OFS + 0x1800 + (p - 54) * PAGE, ram),
-                2 if (16..48).contains(&p) => (EXP_OFS + (p - 16) * PAGE, SINK_OFS),
-                _ => (ram, ram),
+                2 if window => (EXP_OFS + (p - 16) * PAGE, SINK_OFS),
+                _ => match open {
+                    Some(base) if window => (base + (p - 16) * PAGE, base + (p - 16) * PAGE),
+                    _ => (ram, ram),
+                },
             };
             self.read_map[p] = r;
             self.write_map[p] = w;
@@ -1266,6 +1345,11 @@ impl System {
                 if mode != self.mode {
                     self.set_mode(mode);
                 }
+                let a = self.ppi1.a;
+                if self.ram_disk && a & RAM_DISK_STROBE != 0 && a & 7 != self.ram_disk_page {
+                    self.ram_disk_page = a & 7;
+                    self.remap();
+                }
                 let pof = self.ppi1.c & 0x80 != 0;
                 if pof != self.raster.pof() {
                     self.raster.set_pof(self.cycles >> 1, &self.mem[..RAM_SIZE], pof);
@@ -1325,6 +1409,72 @@ mod tests {
         m.eject_expansion();
         m.sys.set_mode(2);
         assert_eq!(m.peek(0x4000), 0xFF, "nothing plugged in");
+    }
+
+    /// Latches RAM disk page `n` as the RomBios does (ROM 2A93h): PA0–PA2
+    /// with a pulse on PA5.
+    fn latch_ram_disk_page(m: &mut Machine, n: u8) {
+        m.sys.output(0x04, RAM_DISK_STROBE | n);
+        m.sys.output(0x04, n);
+    }
+
+    /// Mode 1 with PPI #1 set up as the RomBios has it.
+    fn mode_1(m: &mut Machine) {
+        m.sys.output(0x07, 0x82);
+        m.sys.output(0x06, 0x01);
+    }
+
+    #[test]
+    fn ram_disk_pages_take_the_place_of_the_ram_at_4000() {
+        let mut m = machine_with_rom(&[0x76]);
+        mode_1(&mut m);
+        m.sys.write(0x4000, 0x11);
+        latch_ram_disk_page(&mut m, 1);
+        assert_eq!(m.peek(0x4000), 0x11, "no card: the board's RAM");
+        assert!(m.ram_disk().is_none());
+
+        m.set_ram_disk(true);
+        assert_eq!(m.ram()[0x4000], 0x00, "cold start");
+        mode_1(&mut m);
+        m.sys.write(0x4000, 0x11);
+        m.sys.write(0xC000, 0x33);
+        for n in 1..=6 {
+            latch_ram_disk_page(&mut m, n);
+            m.sys.write(0x4000 + n as u16, n);
+            m.sys.write(0xBFFF, 0x10 + n);
+        }
+        for n in 1..=6 {
+            latch_ram_disk_page(&mut m, n);
+            assert_eq!(m.peek(0x4000), 0x00, "page {n}");
+            assert_eq!(m.peek(0x4000 + n as u16), n, "page {n}");
+            assert_eq!(m.peek(0xBFFF), 0x10 + n, "page {n}");
+            assert_eq!(m.peek(0xC000), 0x33, "page {n}: above the card");
+            assert!(m.sys.reads_back(0x4000));
+            assert_eq!(m.ram_disk().unwrap()[(n as usize - 1) * RAM_DISK_PAGE + n as usize], n);
+        }
+        assert_eq!(m.ram()[0x4000], 0x11, "the board's RAM is kept");
+        for closed in [0, 7] {
+            latch_ram_disk_page(&mut m, closed);
+            assert_eq!(m.peek(0x4000), 0x11, "page {closed}: the board's RAM");
+        }
+
+        latch_ram_disk_page(&mut m, 3);
+        m.sys.output(0x04, 0x05);
+        assert_eq!(m.peek(0x4003), 3, "PA0–PA2 without PA5 latch nothing");
+        m.sys.output(0x06, 0x02);
+        assert_eq!(m.peek(0x4003), 0xFF, "mode 2: the external window");
+        for mode in [0, 3] {
+            m.sys.output(0x06, mode);
+            assert_eq!(m.peek(0x4003), 3, "mode {mode}");
+        }
+
+        m.reset(false);
+        assert_eq!(m.peek(0x4003), 0x00, "a warm reset closes the card");
+        assert_eq!(m.ram_disk().unwrap()[2 * RAM_DISK_PAGE + 3], 3, "and keeps it");
+        m.reset(true);
+        assert!(m.ram_disk().unwrap().iter().all(|&b| b == 0), "a cold start empties it");
+        m.set_ram_disk(false);
+        assert!(m.ram_disk().is_none());
     }
 
     /// Where a write is read back (`Bus::reads_back`): not under the ROM

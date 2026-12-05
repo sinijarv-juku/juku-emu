@@ -151,6 +151,10 @@
 "Expansion ROM:" = "Expansion ROM:";
 "None" = "None";
 "Start it with A at the * prompt. Changing it restarts the machine." = "Start it with A at the * prompt. Changing it restarts the machine.";
+"RAM Disk Card" = "RAM Disk Card";
+"RAM Disk:" = "RAM Disk:";
+"192 KB Card" = "192 KB Card";
+"EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine." = "EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine.";
 "Timer T3.2:" = "Timer T3.2:";
 "Clock at 1.23 MHz" = "Clock at 1.23 MHz";
 "RDEM needs it, but the RomBios stopwatch then runs too fast." = "RDEM needs it, but the RomBios stopwatch then runs too fast.";
@@ -235,6 +239,7 @@
 "&Power Cycle" = "&Power Cycle";
 "&System ROM" = "&System ROM";
 "&Expansion ROM" = "E&xpansion ROM";
+"&RAM Disk Card" = "RAM &Disk Card";
 "&Pause" = "P&ause";
 "&Warp Speed" = "&Warp Speed";
 "&Insert…" = "&Insert…";

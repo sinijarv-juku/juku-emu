@@ -52,6 +52,8 @@ extern void             juku_reset(JukuMachine *m, bool cold);
 extern int32_t          juku_expansion_check(const uint8_t *data, size_t len);   // 0, −1 (size), −2 (no program header)
 extern int32_t          juku_expansion_insert(JukuMachine *m, const uint8_t *data, size_t len);   // cold-starts; as check
 extern void             juku_expansion_eject(JukuMachine *m);   // cold-starts
+extern void             juku_set_ram_disk(JukuMachine *m, bool on);   // the RAM disk card; a change cold-starts
+extern bool             juku_ram_disk(const JukuMachine *m);   // the RAM disk card is plugged in
 extern bool             juku_load_rom(JukuMachine *m, const uint8_t *rom, size_t rom_len);   // cold-starts; false if wrong size
 extern void             juku_system_rom(const JukuMachine *m, uint8_t *out);   // 16 384 bytes, as the ROM's file has them
 extern const uint8_t   *juku_expansion_rom(const JukuMachine *m, size_t *len);  // the window without its trailing FFh

@@ -151,7 +151,7 @@ EKDOS 2.29 and 2.30 offer a 192 KB RAM drive C:, which RomBios serves: FF5C chec
   1. It reads 4000h with no page open, opens page 1 and compares 12 bytes there with ROM 29A7h, `0F` "RamDisk" `00` and three more. If they match, the disk is kept as it is.
   2. Otherwise it writes the complement of the byte it read to 4000h, latches page 7 and reads 4000h again. If the on-board byte is unchanged, the write went to a card.
   3. It then formats the disk: it clears the first 64 bytes, writes the 12 bytes as the first directory entry, and puts E5h in the other 63 entries. If the on-board byte changed, it returns FFh, and EKDOS leaves C: out of its boot banner.
-- **In the emulator** nothing answers at 4000h in another page, so the check fails and EKDOS has no drive C:. [EMU]
+- **In the emulator** the card is a setting, off by default, and is modeled on this code: a write to port A with PA5 high latches PA0–PA2; pages 1–6 replace the board's RAM at 4000–BFFF in modes 0, 1 and 3; a reset closes the card, and only a cold one clears it. Mode 2's window stays the expansion ROM's, since no known code opens a page in mode 2. With the card, EKDOS 2.30's boot banner lists `<C> - RAM disk 192K`, and files saved on C: are still there after the RESET button. Without it nothing answers at 4000h in another page, the check fails and EKDOS has no drive C:. [EMU]
 
 ---
 

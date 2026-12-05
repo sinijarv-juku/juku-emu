@@ -409,6 +409,11 @@ fn snapshot_data(emu: &mut Emu) -> Option<Vec<u8>> {
 /// that says why the file could not be used.
 fn restore(emu: &mut Emu, file: &[u8]) -> Result<Vec<Alert>, &'static str> {
     emu.machine().load_snapshot(file).map_err(error_format)?;
+    // The RAM disk card is the snapshot's, and the setting follows it, so
+    // that applying the settings leaves the card, and the machine, as they
+    // are.
+    let ram_disk = emu.machine().ram_disk().is_some();
+    settings::set_bool_setting(settings::RAM_DISK, ram_disk);
 
     let meta = parse_lines(section(file, b"meta").unwrap_or_default());
     let meta = |key: &str| meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());

@@ -485,11 +485,12 @@ impl Emu {
     }
 
     /// The settings changed (the Mac's applySettings and the view's
-    /// NSUserDefaultsDidChangeNotification): the ROMs, the key click, the
-    /// drive sounds, the T3.2 clock, the picture and the mouse speed follow
-    /// them. Returns what could not be applied.
+    /// NSUserDefaultsDidChangeNotification): the ROMs, the RAM disk card,
+    /// the key click, the drive sounds, the T3.2 clock, the picture and the
+    /// mouse speed follow them. Returns what could not be applied.
     pub fn apply_settings(&mut self) -> Vec<Alert> {
         let alerts = self.roms.apply(&mut self.machine);
+        settings::apply_ram_disk(&mut self.machine);
         settings::apply_drive_sounds(&mut self.machine);
         settings::apply_t32_clock(&mut self.machine);
         self.crt = settings::crt_settings();

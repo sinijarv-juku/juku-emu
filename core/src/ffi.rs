@@ -139,6 +139,26 @@ pub unsafe extern "C" fn juku_expansion_eject(m: *mut Machine) {
     unsafe { &mut *m }.eject_expansion();
 }
 
+/// Plugs in the RAM disk card (MD §3.5) or takes it out. A change
+/// cold-starts the machine, and the card starts empty.
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_set_ram_disk(m: *mut Machine, on: bool) {
+    unsafe { &mut *m }.set_ram_disk(on);
+}
+
+/// Whether the RAM disk card is plugged in: after a snapshot is restored,
+/// whether the snapshot had it.
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_ram_disk(m: *const Machine) -> bool {
+    unsafe { &*m }.ram_disk().is_some()
+}
+
 fn expansion_result(r: Result<(), crate::expansion::ExpansionError>) -> i32 {
     match r {
         Ok(()) => 0,

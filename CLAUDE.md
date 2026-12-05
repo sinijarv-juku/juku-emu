@@ -133,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
 
 ## Tests and disk images
 
-- The disk, drive sound, mouse, ZOO and RDEM tests boot from `jukprog1.juk` and
+- The disk, drive sound, mouse, RAM disk, ZOO and RDEM tests boot from `jukprog1.juk` and
   `jukgame1.juk`, and the JBASIC test needs `jbasic11.bin`. These files are
   not in the repository. `JUKU_TEST_DISKS` names the directory holding them, and the
   tests are skipped when it is not set.

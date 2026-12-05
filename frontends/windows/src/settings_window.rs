@@ -130,7 +130,7 @@ const SPREAD_NOTE: &str = "The two drives sat side by side in the disk unit unde
 // The rows of SettingsWindow.m's panes, in its order, with Windows' own at
 // the end of General. The Display pane's paired sliders are a row each, the
 // second beside the first (`place`).
-const ROWS: [Row; 44] = [
+const ROWS: [Row; 46] = [
     Row { pane: GENERAL, label: Some("Mouse Speed:"), control: Control::Slider(MOUSE_SENSITIVITY, 0.1, 2.0), extra: 0 },
     Row { pane: GENERAL, label: Some("Language:"), control: Control::Language, extra: 12 },
     Row { pane: GENERAL, label: None, control: Control::Note("Takes effect the next time Juku opens."), extra: -4 },
@@ -176,6 +176,8 @@ const ROWS: [Row; 44] = [
     Row { pane: MACHINE, label: None, control: Control::Note("Changing the ROM restarts the machine."), extra: -4 },
     Row { pane: MACHINE, label: Some("Expansion ROM:"), control: Control::ExpansionRom, extra: 12 },
     Row { pane: MACHINE, label: None, control: Control::Note("Start it with A at the * prompt. Changing it restarts the machine."), extra: -4 },
+    Row { pane: MACHINE, label: Some("RAM Disk:"), control: Control::Check(RAM_DISK, "192 KB Card", false), extra: 12 },
+    Row { pane: MACHINE, label: None, control: Control::Note("EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine."), extra: -4 },
     Row { pane: MACHINE, label: Some("Timer T3.2:"), control: Control::Check(T32_FAST_CLOCK, "Clock at 1.23 MHz", false), extra: 12 },
     Row { pane: MACHINE, label: None, control: Control::Note("RDEM needs it, but the RomBios stopwatch then runs too fast."), extra: -4 },
     Row { pane: MACHINE, label: Some("Debugger:"), control: Control::Check(ACCEPT_DEBUGGER, "Accept Connections", false), extra: 12 },

@@ -90,6 +90,7 @@ static void createMenubar(DiskDrives *disks)
     [expansionMenu addItemWithTitle:@"" action:@selector(selectExpansionRomFile:) keyEquivalent:@""];
     addMenuItem(expansionMenu, @"Other…", @selector(chooseExpansionRomFile:), @"");
     [machineMenu setSubmenu:expansionMenu forItem:expansionItem];
+    addMenuItem(machineMenu, @"RAM Disk Card", @selector(toggleRamDisk:), @"");
     [machineMenu addItem:[NSMenuItem separatorItem]];
     addMenuItem(machineMenu, @"Open Snapshot…", @selector(openSnapshot:), @"o");
     NSMenuItem *saveSnapshot = addMenuItem(machineMenu, @"Save Snapshot…", @selector(saveSnapshot:), @"s");
@@ -441,6 +442,11 @@ static void fatalError(NSString *message)
     }];
 }
 
+- (void)toggleRamDisk:(id)sender
+{
+    setSetting(kSettingRamDisk, @(!settingBool(kSettingRamDisk)));
+}
+
 - (void)selectNoExpansionRom:(id)sender
 {
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSettingExpansionRom];
@@ -537,6 +543,11 @@ static void fatalError(NSString *message)
         showSnapshotAlert(snapshotError(error), [url lastPathComponent]);
         return NO;
     }
+
+    // The RAM disk card is the snapshot's. The setting follows it before
+    // anything else changes a setting, so that applying the settings leaves
+    // the card, and the machine, as they are.
+    setSetting(kSettingRamDisk, @(juku_ram_disk(_machine)));
 
     NSDictionary<NSString *, NSString *> *meta = parseSnapshotMeta(snapshotSection(file, "meta"));
     // Nil for a snapshot from another Mac.
@@ -738,8 +749,9 @@ static void fatalError(NSString *message)
     [[self emuView] toggleMouseCapture];
 }
 
-// Every defaults change lands here. A new system ROM or expansion ROM
-// cold-starts the machine, like changing the hardware with the power off.
+// Every defaults change lands here. A new system ROM or expansion ROM, or
+// the RAM disk card plugged in or out, cold-starts the machine, like
+// changing the hardware with the power off.
 // The key click patch is cheap and idempotent, and a new ROM needs it again.
 // So are the drive sounds' settings and the T3.2 clock.
 - (void)applySettings:(NSNotification *)notification
@@ -768,6 +780,8 @@ static void fatalError(NSString *message)
     }
 
     [self applyExpansionRom];
+    // A change cold-starts the machine; the same setting again does nothing.
+    juku_set_ram_disk(_machine, settingBool(kSettingRamDisk));
 
     _keyClickAvailable = juku_set_key_click(_machine, settingBool(kSettingKeyClick));
     [_settingsWindow setKeyClickAvailable:_keyClickAvailable];
@@ -939,6 +953,11 @@ static void fatalError(NSString *message)
 
     if ([item action] == @selector(selectSystemRom:)) {
         [item setState:[systemRomName((int)[item tag]) isEqualToString:_romName] ? NSControlStateValueOn : NSControlStateValueOff];
+        return YES;
+    }
+
+    if ([item action] == @selector(toggleRamDisk:)) {
+        [item setState:juku_ram_disk(_machine) ? NSControlStateValueOn : NSControlStateValueOff];
         return YES;
     }
 

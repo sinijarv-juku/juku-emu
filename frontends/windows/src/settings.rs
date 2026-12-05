@@ -52,6 +52,7 @@ pub const DRIVE_SOUNDS_VOLUME: &str = "DriveSoundsVolume"; // 0–2, 1 = the rec
 pub const DRIVE_SOUNDS_SPREAD: &str = "DriveSoundsSpread"; // 0–1: how far apart A: and B: are heard
 pub const DRIVE_IDLE_MUTE: &str = "DriveIdleMute"; // the motor fades out 10 s after the last disk command
 pub const T32_FAST_CLOCK: &str = "T32FastClock"; // timer T3.2 at 1.23 MHz instead of the frame rate
+pub const RAM_DISK: &str = "RAMDiskCard"; // the RAM disk card, EKDOS's drive C:, is plugged in
 pub const SYSTEM_ROM: &str = "SystemROM"; // bundled ROM name or file path (roms.rs)
 pub const SYSTEM_ROM_FILE: &str = "SystemROMFile"; // the user's last ROM file, a path
 pub const EXPANSION_ROM: &str = "ExpansionROM"; // path of the plugged-in expansion ROM; absent = none
@@ -298,6 +299,13 @@ pub fn apply_drive_sounds(m: &mut juku::Machine) {
     m.set_drive_sounds_volume(f32_setting(DRIVE_SOUNDS_VOLUME, 1.0));
     m.set_drive_sounds_spread(f32_setting(DRIVE_SOUNDS_SPREAD, juku::drive_sound::SPREAD));
     m.set_drive_idle_mute(bool_setting(DRIVE_IDLE_MUTE, false));
+}
+
+/// Plugs the RAM disk card in or takes it out as the setting says (MD
+/// §3.5). A change cold-starts the machine; the same setting again does
+/// nothing.
+pub fn apply_ram_disk(m: &mut juku::Machine) {
+    m.set_ram_disk(bool_setting(RAM_DISK, false));
 }
 
 /// Hands the T3.2 clock to the machine (MD §10.2).

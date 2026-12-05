@@ -126,6 +126,7 @@ const ID_SYSTEM_ROM_OTHER: u16 = 119;
 const ID_NO_EXPANSION_ROM: u16 = 120;
 const ID_EXPANSION_ROM_FILE: u16 = 121;
 const ID_EXPANSION_ROM_OTHER: u16 = 122;
+const ID_RAM_DISK: u16 = 123;
 const ID_INSERT: u16 = 200; // + drive
 const ID_EJECT: u16 = 210; // + drive
 const ID_WRITE_PROTECT: u16 = 220; // + drive
@@ -290,6 +291,7 @@ fn create_menu_bar() -> Result<HMENU> {
     add_item(machine, ID_POWER_CYCLE, "Power Cycle", "Alt+Shift+R")?;
     SYSTEM_ROM_MENU.set(add_submenu(machine, "System ROM")?.0 as isize);
     EXPANSION_ROM_MENU.set(add_submenu(machine, "Expansion ROM")?.0 as isize);
+    add_item(machine, ID_RAM_DISK, "RAM Disk Card", "")?;
     add_separator(machine)?;
     add_item(machine, ID_OPEN_SNAPSHOT, "Open Snapshot…", "Alt+O")?;
     add_item(machine, ID_SAVE_SNAPSHOT, "Save Snapshot…", "Alt+Shift+S")?;
@@ -574,10 +576,10 @@ pub fn update_menu(menu: HMENU) {
         return;
     }
 
-    let Some((paused, warp, disks, protected, captured)) = emu_window::with_emu(|emu| {
+    let Some((paused, warp, disks, protected, captured, ram_disk)) = emu_window::with_emu(|emu| {
         let disks = [0, 1].map(|d| DiskDrives::has_disk(emu.machine(), d));
         let protected = [0, 1].map(|d| DiskDrives::is_write_protected(emu.machine(), d));
-        (emu.paused(), emu.warp(), disks, protected, emu.mouse_captured())
+        (emu.paused(), emu.warp(), disks, protected, emu.mouse_captured(), emu.machine().ram_disk().is_some())
     }) else {
         return;
     };
@@ -597,6 +599,7 @@ pub fn update_menu(menu: HMENU) {
         let _ = unsafe { EnableMenuItem(menu, id as u32, flags) };
     };
 
+    check(ID_RAM_DISK, ram_disk);
     check(ID_PAUSE, paused);
     check(ID_WARP, warp);
     check(ID_CAPTURE_MOUSE, captured);
@@ -774,6 +777,10 @@ pub fn command(hwnd: HWND, id: u16) {
             }
         }
         ID_SYSTEM_ROM_OTHER => choose_system_rom_file(hwnd),
+        ID_RAM_DISK => {
+            settings::set_bool_setting(settings::RAM_DISK, !settings::bool_setting(settings::RAM_DISK, false));
+            settings_changed(hwnd);
+        }
         ID_NO_EXPANSION_ROM => {
             settings::set_string_setting(EXPANSION_ROM, None);
             settings_changed(hwnd);
@@ -1106,11 +1113,12 @@ fn main() {
         fatal_error("ROM files are missing or damaged.");
     };
 
-    // The expansion ROM, the key click, the drive sounds and the T3.2 clock,
-    // before the machine runs.
+    // The expansion ROM, the RAM disk card, the key click, the drive sounds
+    // and the T3.2 clock, before the machine runs.
     let mut alerts: Vec<Alert> = rom_alert.into_iter().collect();
     let mut roms = InstalledRoms::new(rom_name);
     alerts.extend(roms.apply(&mut machine));
+    settings::apply_ram_disk(&mut machine);
     settings::apply_drive_sounds(&mut machine);
     settings::apply_t32_clock(&mut machine);
 

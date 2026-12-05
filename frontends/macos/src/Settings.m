@@ -27,6 +27,7 @@ static NSString *const kSettingDriveSoundsVolume = @"DriveSoundsVolume"; // 0–
 static NSString *const kSettingDriveSoundsSpread = @"DriveSoundsSpread"; // 0–1: how far apart A: and B: are heard
 static NSString *const kSettingDriveIdleMute = @"DriveIdleMute";         // the motor fades out 10 s after the last disk command
 static NSString *const kSettingT32FastClock = @"T32FastClock";           // timer T3.2 at 1.23 MHz instead of the frame rate
+static NSString *const kSettingRamDisk = @"RAMDiskCard";               // the RAM disk card, EKDOS's drive C:, is plugged in
 static NSString *const kSettingDebugger = @"AcceptDebugger";             // the debug server listens (spec §12.3)
 static NSString *const kSettingDebuggerPort = @"DebuggerPort";           // its TCP port on 127.0.0.1
 static NSString *const kSettingSystemRom = @"SystemROM";                 // bundled ROM name or file path (Roms.m)
@@ -65,6 +66,7 @@ static NSString *const kDefaultSystemRom = @"ekta37";
         kSettingDriveSoundsSpread: @0.25,
         kSettingDriveIdleMute: @NO,
         kSettingT32FastClock: @NO,
+        kSettingRamDisk: @NO,
         kSettingDebugger: @NO,
         kSettingDebuggerPort: @5104,
         kSettingSystemRom: kDefaultSystemRom,

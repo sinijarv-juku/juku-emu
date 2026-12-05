@@ -42,6 +42,7 @@
     NSTextField *_driveVolumeLabel;
     NSTextField *_driveSpreadLabel;
     NSTextField *_driveSpreadNote;
+    NSButton *_ramDisk;
     NSButton *_t32FastClock;
     NSButton *_debugger;
     NSTextField *_debuggerNote;
@@ -322,6 +323,7 @@ static NSView *paneView(NSGridView *grid)
     [_expansionRom setTarget:self];
     [_expansionRom setAction:@selector(expansionRomChanged:)];
 
+    _ramDisk = [NSButton checkboxWithTitle:localized(@"192 KB Card") target:self action:@selector(ramDiskChanged:)];
     _t32FastClock = [NSButton checkboxWithTitle:localized(@"Clock at 1.23 MHz") target:self action:@selector(t32FastClockChanged:)];
     _debugger = [NSButton checkboxWithTitle:localized(@"Accept Connections") target:self action:@selector(debuggerChanged:)];
     _debuggerNote = formNote(@"");
@@ -331,12 +333,14 @@ static NSView *paneView(NSGridView *grid)
         @[[NSGridCell emptyContentView], formNote(@"Changing the ROM restarts the machine.")],
         @[formLabel(@"Expansion ROM:"), _expansionRom],
         @[[NSGridCell emptyContentView], formNote(@"Start it with A at the * prompt. Changing it restarts the machine.")],
+        @[formLabel(@"RAM Disk:"), _ramDisk],
+        @[[NSGridCell emptyContentView], formNote(@"EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine.")],
         @[formLabel(@"Timer T3.2:"), _t32FastClock],
         @[[NSGridCell emptyContentView], formNote(@"RDEM needs it, but the RomBios stopwatch then runs too fast.")],
         @[formLabel(@"Debugger:"), _debugger],
         @[[NSGridCell emptyContentView], _debuggerNote],
     ]);
-    padRows(grid, @[@2, @4, @6], @[@1, @3, @5, @7]);
+    padRows(grid, @[@2, @4, @6, @8], @[@1, @3, @5, @7, @9]);
     return paneView(grid);
 }
 
@@ -503,6 +507,7 @@ static NSView *paneView(NSGridView *grid)
     [_keyClick setState:settingBool(kSettingKeyClick) ? NSControlStateValueOn : NSControlStateValueOff];
     [_driveSounds setState:settingBool(kSettingDriveSounds) ? NSControlStateValueOn : NSControlStateValueOff];
     [_driveIdleMute setState:settingBool(kSettingDriveIdleMute) ? NSControlStateValueOn : NSControlStateValueOff];
+    [_ramDisk setState:settingBool(kSettingRamDisk) ? NSControlStateValueOn : NSControlStateValueOff];
     [_t32FastClock setState:settingBool(kSettingT32FastClock) ? NSControlStateValueOn : NSControlStateValueOff];
     [_debugger setState:settingBool(kSettingDebugger) ? NSControlStateValueOn : NSControlStateValueOff];
     [_debuggerNote setStringValue:[NSString stringWithFormat:localized(@"VS Code and other DAP clients connect on port %ld, from this Mac only."),
@@ -584,6 +589,11 @@ static NSView *paneView(NSGridView *grid)
 - (void)driveIdleMuteChanged:(NSButton *)sender
 {
     setSetting(kSettingDriveIdleMute, @([sender state] == NSControlStateValueOn));
+}
+
+- (void)ramDiskChanged:(NSButton *)sender
+{
+    setSetting(kSettingRamDisk, @([sender state] == NSControlStateValueOn));
 }
 
 - (void)t32FastClockChanged:(NSButton *)sender
