@@ -1,0 +1,24 @@
+; A Juku CRT profile: the picture's settings, for the Juku emulator on any
+; platform. Each number is its setting's own, as its slider sets it.
+;
+; Raster: for using the Juku. The glass alone on black (Zoom Tube Only),
+; its raster as the Default profile draws it but at Contrast 0.91, with no
+; room light and no reflections on the glass.
+[Profile]
+Format = 1
+Brightness = 0.5
+Contrast = 0.91
+HPosition = 1
+VPosition = 1
+HSize = 1
+VSize = 1
+HLinearity = 1
+VLinearity = 1
+Pincushion = 1
+Scanlines = 0.68
+Glow = 0.085
+Zoom = tube-only
+Material = satin
+Room = home
+RoomLight = 0
+GlassReflections = 0

@@ -21,7 +21,7 @@ use juku_dap::{Server, State};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, DEVMODEW, ENUM_CURRENT_SETTINGS, EndPaint, EnumDisplaySettingsW, GetMonitorInfoW,
+    BeginPaint, ClientToScreen, CreateDCW, DEVMODEW, DeleteDC, ENUM_CURRENT_SETTINGS, EndPaint, EnumDisplaySettingsW, GetDeviceCaps, GetMonitorInfoW, HORZSIZE,
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromRect, MonitorFromWindow, PAINTSTRUCT,
     RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow, ScreenToClient,
 };
@@ -45,7 +45,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 use crate::audio::PRIME;
 use crate::disks::{Alert, DiskDrives};
 use crate::keymap;
-use crate::renderer::{CANVAS_HEIGHT, CrtSettings, Renderer, TUBE_ASPECT, tube_rect};
+use crate::renderer::{CrtSettings, Renderer, TUBE_ASPECT, TubeMargins, content_size};
 use crate::roms::InstalledRoms;
 use crate::settings::{self, DEFAULT_MOUSE_SENSITIVITY, MOUSE_SENSITIVITY, SECTION_WINDOW, WINDOW_FRAME, WINDOW_MAXIMIZED};
 use crate::strings::localized;
@@ -162,6 +162,8 @@ pub struct Emu {
     crt: CrtSettings,
     menu: HMENU,
     full_screen: bool,
+    /// View → Real Size: the monitor as large as it is, once in full screen.
+    real_size: bool,
     /// The window's placement before full screen, to go back to.
     windowed: WINDOWPLACEMENT,
     // Full screen: the cursor is hidden after CURSOR_IDLE_MS without
@@ -197,6 +199,8 @@ pub struct Emu {
     title: String,
     // Drawing: see tick().
     seen: Box<Frame>,       // the last Juku frame looked at
+    test_pattern: Box<Frame>, // drawn in place of the Juku's frames while Show Test Pattern is on
+    show_test_pattern: bool,
     drawn_seq: u64,         // the last Juku frame drawn
     settle_until: f64,      // drawing goes on until then
     last_draw: f64,
@@ -248,21 +252,13 @@ pub fn destroy() {
     EMU.with(|emu| emu.borrow_mut().take());
 }
 
-/// The content size for the View menu's `halves` (2 = 1×) in device
-/// independent pixels: at N× the tube is N points per raster line, plus the
-/// bezel margin (Main.m, contentSizeForHalves).
-fn content_size(halves: u32, margin: f32) -> (f64, f64) {
-    let height = (CANVAS_HEIGHT as f64 * halves as f64 * 0.5 * (1.0 + margin as f64)).round();
-    ((height * TUBE_ASPECT as f64).round(), height)
-}
-
 fn scale(dips: f64, dpi: u32) -> i32 {
     (dips * dpi as f64 / 96.0).round() as i32
 }
 
 /// The window, frame and menu bar included, for the View menu's `halves`.
-fn window_size(halves: u32, margin: f32, dpi: u32) -> (i32, i32) {
-    let (w, h) = content_size(halves, margin);
+fn window_size(halves: u32, margins: TubeMargins, dpi: u32) -> (i32, i32) {
+    let (w, h) = content_size(halves, margins);
     let (extra_w, extra_h) = frame_extra(dpi);
     (scale(w, dpi) + extra_w, scale(h, dpi) + extra_h)
 }
@@ -377,9 +373,9 @@ pub fn create(machine: Machine, disks: DiskDrives, roms: InstalledRoms, audio: O
         let fits = |(w, h): (i32, i32)| w <= work.right - work.left && h <= work.bottom - work.top;
         let (w, h) = (MIN_WINDOW_HALVES + 1..=MAX_WINDOW_HALVES)
             .rev()
-            .map(|halves| window_size(halves, crt.tube_margin(false), dpi))
+            .map(|halves| window_size(halves, crt.tube_margins(), dpi))
             .find(|&size| fits(size))
-            .unwrap_or_else(|| window_size(MIN_WINDOW_HALVES, crt.tube_margin(false), dpi));
+            .unwrap_or_else(|| window_size(MIN_WINDOW_HALVES, crt.tube_margins(), dpi));
         let x = work.left + (work.right - work.left - w) / 2;
         let y = work.top + (work.bottom - work.top - h) / 2;
         unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)? };
@@ -389,6 +385,8 @@ pub fn create(machine: Machine, disks: DiskDrives, roms: InstalledRoms, audio: O
     unsafe { GetClientRect(hwnd, &mut client)? };
     let renderer = Renderer::new(hwnd, client.right as u32, client.bottom as u32)?;
     let now = now();
+    let mut test_pattern = Frame::new_boxed();
+    juku::crt::test_pattern::draw(&mut test_pattern);
 
     EMU.with(|emu| {
         *emu.borrow_mut() = Some(Emu {
@@ -403,6 +401,7 @@ pub fn create(machine: Machine, disks: DiskDrives, roms: InstalledRoms, audio: O
             crt,
             menu,
             full_screen: false,
+            real_size: false,
             windowed: WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() },
             cursor_hidden: false,
             menu_open: false,
@@ -424,6 +423,8 @@ pub fn create(machine: Machine, disks: DiskDrives, roms: InstalledRoms, audio: O
             note_until: 0.0,
             title: localized("Window").to_string(),
             seen: Frame::new_boxed(),
+            test_pattern,
+            show_test_pattern: false,
             drawn_seq: 0,
             settle_until: now + SETTLE_SECONDS,
             last_draw: 0.0,
@@ -492,6 +493,7 @@ impl Emu {
         settings::apply_drive_sounds(&mut self.machine);
         settings::apply_t32_clock(&mut self.machine);
         self.crt = settings::crt_settings();
+        self.show_test_pattern = settings::bool_setting(settings::CRT_TEST_PATTERN, false);
         self.mouse_speed = settings::f64_setting(MOUSE_SENSITIVITY, DEFAULT_MOUSE_SENSITIVITY);
         self.set_needs_redraw();
         alerts
@@ -650,6 +652,65 @@ impl Emu {
         self.full_screen
     }
 
+    pub fn real_size(&self) -> bool {
+        self.real_size
+    }
+
+    /// The window's monitor's pixels to a millimeter, from the size it
+    /// reports (its EDID's), or 0 if it reports none.
+    fn pixels_per_millimeter(&self) -> f32 {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+
+        unsafe {
+            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+
+            if !GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool() {
+                return 0.0;
+            }
+
+            let dc = CreateDCW(PCWSTR(info.szDevice.as_ptr()), PCWSTR(info.szDevice.as_ptr()), PCWSTR::null(), None);
+
+            if dc.is_invalid() {
+                return 0.0;
+            }
+
+            let millimeters = GetDeviceCaps(Some(dc), HORZSIZE);
+            let _ = DeleteDC(dc);
+            let pixels = info.monitorInfo.rcMonitor.right - info.monitorInfo.rcMonitor.left;
+            if millimeters > 0 { pixels as f32 / millimeters as f32 } else { 0.0 }
+        }
+    }
+
+    pub fn can_show_real_size(&self) -> bool {
+        self.pixels_per_millimeter() > 0.0
+    }
+
+    /// The renderer draws at Real Size once the window is in full screen.
+    fn apply_real_size(&mut self) {
+        let size = if self.real_size && self.full_screen { self.pixels_per_millimeter() } else { 0.0 };
+
+        if size != self.renderer.real_size {
+            self.renderer.real_size = size;
+            self.set_needs_redraw();
+        }
+    }
+
+    pub fn set_real_size(&mut self, on: bool) {
+        self.real_size = on;
+        self.apply_real_size();
+    }
+
+    /// View → Real Size: takes the window to full screen; chosen again, it
+    /// goes back to the Zoom setting's view, still in full screen.
+    pub fn toggle_real_size(&mut self) {
+        self.set_real_size(!self.real_size);
+
+        if self.real_size && !self.full_screen {
+            self.toggle_full_screen();
+        }
+    }
+
     /// Full screen is a borderless window over the whole monitor, without the
     /// menu bar; F10 opens the menus at its top left corner (§11.5).
     pub fn toggle_full_screen(&mut self) {
@@ -662,6 +723,7 @@ impl Emu {
                 let _ = SetWindowPlacement(hwnd, &self.windowed);
                 let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
                 self.full_screen = false;
+                self.real_size = false;
                 self.show_cursor();
             } else {
                 let _ = GetWindowPlacement(hwnd, &mut self.windowed);
@@ -683,6 +745,8 @@ impl Emu {
                 self.hide_idle_cursor();
             }
         }
+
+        self.apply_real_size();
 
         self.set_needs_redraw();
         self.save_placement();
@@ -716,16 +780,13 @@ impl Emu {
         }
 
         let dpi = unsafe { GetDpiForWindow(self.hwnd) } as f32 / 96.0;
-        let tube = tube_rect(client.right as f32, client.bottom as f32, self.crt.tube_margin(false));
-        let half = CANVAS_HEIGHT as f32 * 0.5 * dpi;
-        let halves = (tube[3] / half).round() as u32;
-        let exact = (tube[3] - halves as f32 * half).abs() <= dpi;
-        if (MIN_WINDOW_HALVES..=MAX_WINDOW_HALVES).contains(&halves) && exact { halves } else { 0 }
+        let halves = juku::crt::halves(client.right as f32, client.bottom as f32, self.crt.tube_margins(), dpi);
+        if (MIN_WINDOW_HALVES..=MAX_WINDOW_HALVES).contains(&halves) { halves } else { 0 }
     }
 
     /// True if the window at View size `halves` fits on its monitor.
     pub fn size_fits(&self, halves: u32) -> bool {
-        let (w, h) = window_size(halves, self.crt.tube_margin(false), unsafe { GetDpiForWindow(self.hwnd) });
+        let (w, h) = window_size(halves, self.crt.tube_margins(), unsafe { GetDpiForWindow(self.hwnd) });
         let work = work_area(self.hwnd);
         w <= work.right - work.left && h <= work.bottom - work.top
     }
@@ -738,7 +799,7 @@ impl Emu {
         }
 
         let hwnd = self.hwnd;
-        let (w, h) = window_size(halves, self.crt.tube_margin(false), unsafe { GetDpiForWindow(hwnd) });
+        let (w, h) = window_size(halves, self.crt.tube_margins(), unsafe { GetDpiForWindow(hwnd) });
         let work = work_area(hwnd);
         let mut frame = RECT::default();
 
@@ -1017,6 +1078,8 @@ impl Emu {
         }
 
         self.renderer.resize(size.0, size.1);
+        // The window may be on another monitor now.
+        self.apply_real_size();
         self.set_needs_redraw();
         self.last_draw = 0.0; // drawn on the next tick, so a resize follows the mouse
         true
@@ -1110,7 +1173,15 @@ impl Emu {
         }
 
         self.sync_size();
-        let frame = self.machine.frame();
+        let mut frame = self.machine.frame();
+
+        // The test pattern in place of the Juku's picture, at the Juku's
+        // frame rate. The machine runs on; snapshots keep its picture
+        // (thumbnail).
+        if self.show_test_pattern {
+            self.test_pattern.seq = frame.seq;
+            frame = &self.test_pattern;
+        }
 
         if frame.seq != self.seen.seq {
             self.seen.seq = frame.seq;
@@ -1132,7 +1203,7 @@ impl Emu {
             return;
         }
 
-        if self.renderer.draw(frame, now - self.phosphor_time, &self.crt, self.full_screen) {
+        if self.renderer.draw(frame, now - self.phosphor_time, &self.crt) {
             // The first resize after startup from the View menu left the
             // part of the menu bar the window gained showing the desktop on
             // the screen, though screenshots showed it painted, until the
@@ -1367,7 +1438,7 @@ fn dropped(hwnd: HWND, drop: HDROP) {
     crate::open_file(hwnd, &path, drive);
 }
 
-/// Keeps the content 4:3 while the window is sized by its edge `edge`.
+/// Keeps the content the tube's shape, TUBE_ASPECT, while the window is sized by its edge `edge`.
 fn keep_aspect(hwnd: HWND, edge: u32, r: &mut RECT) {
     let (extra_w, extra_h) = frame_extra(unsafe { GetDpiForWindow(hwnd) });
     let width = (r.right - r.left - extra_w).max(1) as f32;
@@ -1613,7 +1684,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_GETMINMAXINFO => {
             // At least 1× without the bezel margin.
             let dpi = unsafe { GetDpiForWindow(hwnd) };
-            let (w, h) = content_size(MIN_WINDOW_HALVES, 0.0);
+            let (w, h) = content_size(MIN_WINDOW_HALVES, TubeMargins::default());
             let (extra_w, extra_h) = frame_extra(dpi);
             let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
             info.ptMinTrackSize.x = scale(w, dpi) + extra_w;
@@ -1629,6 +1700,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_EXITSIZEMOVE | WM_DISPLAYCHANGE => {
             with_emu(|emu| {
                 emu.tick_period = refresh_period(hwnd);
+                emu.apply_real_size();
                 emu.save_placement();
             });
         }

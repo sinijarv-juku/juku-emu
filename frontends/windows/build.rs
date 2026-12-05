@@ -17,11 +17,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The shader entry points and their targets.
-const SHADERS: [(&str, &str); 6] = [
+const SHADERS: [(&str, &str); 8] = [
     ("vs_fullscreen", "vs_5_1"),
     ("ps_decode", "ps_5_1"),
     ("ps_persist", "ps_5_1"),
     ("ps_downsample", "ps_5_1"),
+    ("ps_room", "ps_5_1"),
+    ("ps_scene", "ps_5_1"),
     ("ps_crt", "ps_5_1"),
     ("ps_flat", "ps_5_1"),
 ];
@@ -32,6 +34,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/Shaders.hlsl");
+    println!("cargo:rerun-if-changed=../shared");
     println!("cargo:rerun-if-changed=resources");
     println!("cargo:rerun-if-changed=../macos/resources/Info.plist");
     println!("cargo:rerun-if-changed=../../VERSION");
@@ -97,6 +100,9 @@ unsafe extern "system" {
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> Option<unsafe extern "system" fn()>;
 }
 
+// The include handler that opens files relative to the including one.
+const D3D_COMPILE_STANDARD_FILE_INCLUDE: *const c_void = 1 as *const c_void;
+
 const D3DCOMPILE_DEBUG: u32 = 1 << 0;
 const D3DCOMPILE_SKIP_OPTIMIZATION: u32 = 1 << 2;
 const D3DCOMPILE_ENABLE_STRICTNESS: u32 = 1 << 11;
@@ -115,6 +121,9 @@ fn compile_shaders(source: &Path, out: &Path, debug: bool) {
     let mut flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS;
     flags |= if debug { D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION } else { D3DCOMPILE_OPTIMIZATION_LEVEL3 };
     let source_name = format!("{}\0", source.display());
+    // D3D_SHADER_MACRO pairs, ending in nulls: CRTShared.h knows HLSL by
+    // CRT_HLSL.
+    let defines: [[*const u8; 2]; 2] = [[c"CRT_HLSL".as_ptr().cast(), c"1".as_ptr().cast()], [std::ptr::null(); 2]];
 
     for (entry, target) in SHADERS {
         let entry_z = format!("{entry}\0");
@@ -126,8 +135,8 @@ fn compile_shaders(source: &Path, out: &Path, debug: bool) {
                 hlsl.as_ptr().cast(),
                 hlsl.len(),
                 source_name.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
+                defines.as_ptr().cast(),
+                D3D_COMPILE_STANDARD_FILE_INCLUDE,
                 entry_z.as_ptr(),
                 target_z.as_ptr(),
                 flags,

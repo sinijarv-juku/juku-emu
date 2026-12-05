@@ -7,68 +7,43 @@
 
 #import "Core.m"
 #import "Settings.m"
-#import "ShaderTypes.h"
-
-// The visible part of the raster on a PAL-like monitor: 52 µs × 287 lines,
-// sampled at 8 texels per µs (one texel = one Juku pixel). The visible window
-// starts 10.5 µs after the start of hsync and 23 lines after the start of
-// vsync. Shown on a 4:3 tube, this gives Juku pixels an aspect of about 0.92,
-// whatever the video mode.
-static const NSUInteger kCanvasWidth = 52 * 8;
-static const NSUInteger kCanvasHeight = 287;
-static const float kVisibleStartUs = 10.5f;
-static const float kVisibleStartLines = 23.0f;
-static const float kTubeAspect = 4.0f / 3.0f;
-
-// With the 3D bezel, in a window the tube is drawn smaller, so the bezel shows
-// all round: a margin of this many half-heights of the tube above and below
-// it. In full screen it keeps the full height, and the bezel shows at the
-// sides.
-static const float kWindowBezel = 0.095f;
+#import "../../shared/CRTShared.h"
 
 #define kInFlightFrames 3
 
-// The Juku shipped with a black-and-white monitor: a white P4 phosphor. Its
-// sRGB colour, the decay times of the main response and of the faint
-// afterglow, and the afterglow strength.
-static const float kPhosphorRed = 0xE8 / 255.0f;
-static const float kPhosphorGreen = 0xF0 / 255.0f;
-static const float kPhosphorBlue = 0xFF / 255.0f;
-static const float kPhosphorFastMs = 5.0f;
-static const float kPhosphorSlowMs = 60.0f;
-static const float kPhosphorAfterglow = 0.06f;
+// The scene round the picture is drawn into two textures (Shaders.metal,
+// fsh_scene): its light, and the points of the opening's wall.
+#define kSceneTextures 2
+static const MTLPixelFormat kSceneFormats[kSceneTextures] = { MTLPixelFormatRGBA16Float, MTLPixelFormatRG16Unorm };
 
-// The unlit face of the МС6105 is not black: room light comes back off the
-// grey phosphor behind the glass. Its linear colour, a neutral grey with a
-// slight green cast (from a photo of a switched-off Juku in daylight), scaled
-// to unit luminance, and the level at the top of the Background setting, as a
-// fraction of full white. Video frames of a working Juku in a lit room put it
-// at 5–13 %, but the camera brightened them; other photos of such tubes give
-// 1–4 %, and 8 % at the top of the scale looked natural in the app.
-static const simd_float3 kBackgroundColour = { 1.0f / 1.0164f, 1.03f / 1.0164f, 0.93f / 1.0164f };
-static const float kBackgroundMax = 0.08f;
-
-// The monitor frame around the glass. The МС6105's bezel is near-black
-// plastic, but in a lit room it is not pure black. A neutral charcoal, and its
-// level at the top of the Frame setting, as a fraction of full white.
-static const simd_float3 kFrameColour = { 1.0f, 0.97f, 0.92f };
-static const float kFrameMax = 0.04f;
-
-// Beam sigma in raster lines at the two ends of the Scanlines setting: a soft
-// beam whose lines just touch, and a thin one with wide dark gaps.
-static const float kScanlineSoft = 0.42f;
-static const float kScanlineSharp = 0.15f;
-
-static float srgbToLinear(float c)
+// The monitor badge's bitmap (core/src/badge.rs): its lettering and emblem,
+// the plate's tone at each point, which the scene's pass lights. It is small,
+// and mipmapped, so it is a little soft in full screen.
+static id<MTLTexture> makeBadgeTexture(id<MTLDevice> device, MTLStorageMode storage)
 {
-    return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+    size_t width, height;
+    juku_badge_size(&width, &height);
+    NSMutableData *bytes = [NSMutableData dataWithLength:width * height];
+    juku_badge_mask([bytes mutableBytes], [bytes length]);
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                                    width:width
+                                                                                   height:height
+                                                                                mipmapped:YES];
+    [desc setUsage:MTLTextureUsageShaderRead];
+    [desc setStorageMode:storage];
+    id<MTLTexture> texture = [device newTextureWithDescriptor:desc];
+    [texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0 withBytes:[bytes bytes] bytesPerRow:width];
+    [texture setLabel:@"Badge"];
+    return texture;
 }
 
 @interface Renderer: NSObject
 
 @property(nonatomic, readonly) id<MTLDevice> device;
-// Full screen: the tube is not shrunk to show the bezel above and below.
-@property(nonatomic) BOOL fullScreen;
+// Real Size: the drawable's pixels to a millimeter of the screen, for the
+// monitor drawn as large as it is, whatever the Zoom setting; 0 for the
+// Zoom setting's view.
+@property(nonatomic) float realSize;
 
 // Draws `frame`. `elapsed` is the time in seconds the phosphor has had to
 // decay since the picture held by the previous draw.
@@ -90,18 +65,29 @@ static float srgbToLinear(float c)
     id<MTLTexture> _videoTextures[kInFlightFrames];
     id<MTLTexture> _beam;               // decoded canvas
     id<MTLTexture> _phosphor[2];        // persistence, ping-pong
+    id<MTLTexture> _room;               // the room behind the monitor, drawn once for each Room setting
+    id<MTLTexture> _badge;              // the monitor badge's bitmap, from the core
+    id<MTLRenderPipelineState> _roomPipeline;
+    int _roomDrawn;                     // the Room setting _room holds, or -1
+    id<MTLRenderPipelineState> _scenePipeline;
+    id<MTLTexture> _scene[kSceneTextures];  // the scene round the picture, drawn when it changes
+    CRTUniforms _sceneDrawn;            // what _scene was drawn with
     dispatch_semaphore_t _frameSemaphore;
     NSUInteger _frameIndex;
     MTLStorageMode _cpuStorage;         // for textures the CPU writes or reads
 }
 
-static id<MTLRenderPipelineState> makePipeline(id<MTLDevice> device, id<MTLLibrary> library, NSString *fragment, MTLPixelFormat format)
+// A pipeline that draws `fragment` over the whole of a texture of `format`,
+// and of a second one of `format1`, if that is not MTLPixelFormatInvalid.
+static id<MTLRenderPipelineState> makePipeline(id<MTLDevice> device, id<MTLLibrary> library, NSString *fragment,
+                                               MTLPixelFormat format, MTLPixelFormat format1)
 {
     MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
     [desc setLabel:fragment];
     [desc setVertexFunction:[library newFunctionWithName:@"vsh_fullscreen"]];
     [desc setFragmentFunction:[library newFunctionWithName:fragment]];
     [[desc colorAttachments][0] setPixelFormat:format];
+    [[desc colorAttachments][1] setPixelFormat:format1];
 
     NSError *error;
     id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
@@ -130,7 +116,7 @@ static id<MTLDevice> chooseDevice(void)
 }
 
 // The phosphor textures have mipmaps: the 3D bezel's wall is lit by wide
-// averages of the face (Shaders.metal, faceLight).
+// averages of the face (Shaders.metal, faceLight), and the halation is one.
 static id<MTLTexture> makeCanvasTexture(id<MTLDevice> device, MTLPixelFormat format, BOOL mipmapped, NSString *label)
 {
     MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
@@ -144,16 +130,22 @@ static id<MTLTexture> makeCanvasTexture(id<MTLDevice> device, MTLPixelFormat for
     return texture;
 }
 
-static void encodePass(id<MTLCommandBuffer> commandBuffer, id<MTLTexture> target, MTLLoadAction load,
-                       id<MTLRenderPipelineState> pipeline, const CRTUniforms *uniforms,
-                       id<MTLTexture> texture0, id<MTLTexture> texture1)
+// One pass: `pipeline` drawn into `target`, and into `target1` too if the
+// pipeline has two targets.
+static void encodePass2(id<MTLCommandBuffer> commandBuffer, id<MTLTexture> target, id<MTLTexture> target1, MTLLoadAction load,
+                        id<MTLRenderPipelineState> pipeline, const CRTUniforms *uniforms,
+                        id<MTLTexture> texture0, id<MTLTexture> texture1, id<MTLTexture> texture2)
 {
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    MTLRenderPassColorAttachmentDescriptor *color = [pass colorAttachments][0];
-    [color setTexture:target];
-    [color setLoadAction:load];
-    [color setStoreAction:MTLStoreActionStore];
-    [color setClearColor:MTLClearColorMake(0.0, 0.0, 0.0, 1.0)];
+    id<MTLTexture> targets[2] = { target, target1 };
+
+    for (NSUInteger i = 0; i < 2 && targets[i]; i++) {
+        MTLRenderPassColorAttachmentDescriptor *color = [pass colorAttachments][i];
+        [color setTexture:targets[i]];
+        [color setLoadAction:load];
+        [color setStoreAction:MTLStoreActionStore];
+        [color setClearColor:MTLClearColorMake(0.0, 0.0, 0.0, 1.0)];
+    }
 
     id<MTLRenderCommandEncoder> encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
 
@@ -163,10 +155,18 @@ static void encodePass(id<MTLCommandBuffer> commandBuffer, id<MTLTexture> target
         [encoder setFragmentBytes:uniforms length:sizeof(*uniforms) atIndex:0];
         [encoder setFragmentTexture:texture0 atIndex:0];
         [encoder setFragmentTexture:texture1 atIndex:1];
+        [encoder setFragmentTexture:texture2 atIndex:2];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
 
     [encoder endEncoding];
+}
+
+static void encodePass(id<MTLCommandBuffer> commandBuffer, id<MTLTexture> target, MTLLoadAction load,
+                       id<MTLRenderPipelineState> pipeline, const CRTUniforms *uniforms,
+                       id<MTLTexture> texture0, id<MTLTexture> texture1, id<MTLTexture> texture2)
+{
+    encodePass2(commandBuffer, target, nil, load, pipeline, uniforms, texture0, texture1, texture2);
 }
 
 // Each mip level of `texture` drawn from the one above it (Shaders.metal,
@@ -216,13 +216,16 @@ static void encodeMipmaps(id<MTLCommandBuffer> commandBuffer, id<MTLRenderPipeli
         return nil;
     }
 
-    _decodePipeline = makePipeline(_device, library, @"fsh_decode", MTLPixelFormatR16Float);
-    _persistPipeline = makePipeline(_device, library, @"fsh_persist", MTLPixelFormatRG16Float);
-    _crtPipeline = makePipeline(_device, library, @"fsh_crt", MTLPixelFormatBGRA8Unorm_sRGB);
-    _flatPipeline = makePipeline(_device, library, @"fsh_flat", MTLPixelFormatBGRA8Unorm_sRGB);
-    _downsamplePipeline = makePipeline(_device, library, @"fsh_downsample", MTLPixelFormatRG16Float);
+    _decodePipeline = makePipeline(_device, library, @"fsh_decode", MTLPixelFormatR16Float, MTLPixelFormatInvalid);
+    _persistPipeline = makePipeline(_device, library, @"fsh_persist", MTLPixelFormatRG16Float, MTLPixelFormatInvalid);
+    _crtPipeline = makePipeline(_device, library, @"fsh_crt", MTLPixelFormatBGRA8Unorm_sRGB, MTLPixelFormatInvalid);
+    _flatPipeline = makePipeline(_device, library, @"fsh_flat", MTLPixelFormatBGRA8Unorm_sRGB, MTLPixelFormatInvalid);
+    _downsamplePipeline = makePipeline(_device, library, @"fsh_downsample", MTLPixelFormatRG16Float, MTLPixelFormatInvalid);
+    _roomPipeline = makePipeline(_device, library, @"fsh_room", MTLPixelFormatRGBA16Float, MTLPixelFormatInvalid);
+    _scenePipeline = makePipeline(_device, library, @"fsh_scene", kSceneFormats[0], kSceneFormats[1]);
 
-    if (!_decodePipeline || !_persistPipeline || !_crtPipeline || !_flatPipeline || !_downsamplePipeline) {
+    if (!_decodePipeline || !_persistPipeline || !_crtPipeline || !_flatPipeline || !_downsamplePipeline || !_roomPipeline
+        || !_scenePipeline) {
         return nil;
     }
 
@@ -241,76 +244,132 @@ static void encodeMipmaps(id<MTLCommandBuffer> commandBuffer, id<MTLRenderPipeli
     _beam = makeCanvasTexture(_device, MTLPixelFormatR16Float, NO, @"Beam");
     _phosphor[0] = makeCanvasTexture(_device, MTLPixelFormatRG16Float, YES, @"Phosphor 0");
     _phosphor[1] = makeCanvasTexture(_device, MTLPixelFormatRG16Float, YES, @"Phosphor 1");
+    MTLTextureDescriptor *roomDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                        width:kRoomTextureWidth
+                                                                                       height:kRoomTextureHeight
+                                                                                    mipmapped:NO];
+    [roomDesc setUsage:MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget];
+    [roomDesc setStorageMode:MTLStorageModePrivate];
+    _room = [_device newTextureWithDescriptor:roomDesc];
+    [_room setLabel:@"Room"];
+    _badge = makeBadgeTexture(_device, _cpuStorage);
     _frameSemaphore = dispatch_semaphore_create(kInFlightFrames);
 
-    // Start the phosphor dark.
-    id<MTLCommandBuffer> clear = [_commandQueue commandBuffer];
+    // Start the phosphor dark, and draw the room.
+    id<MTLCommandBuffer> setup = [_commandQueue commandBuffer];
     for (int i = 0; i < 2; i++) {
-        encodePass(clear, _phosphor[i], MTLLoadActionClear, nil, NULL, nil, nil);
+        encodePass(setup, _phosphor[i], MTLLoadActionClear, nil, NULL, nil, nil, nil);
     }
 
-    [clear commit];
+    _roomDrawn = -1;
+    [self encodeRoom:setup];
+    id<MTLBlitCommandEncoder> blit = [setup blitCommandEncoder];
+    [blit generateMipmapsForTexture:_badge];
+    [blit endEncoding];
+    [setup commit];
     return self;
 }
 
-// The largest 4:3 rectangle centred in the drawable, shrunk to leave `margin`
-// half-heights of it above and below.
-static simd_float4 tubeRect(float width, float height, float margin)
+// The Room setting, kRoomHome or kRoomSchool.
+static int environment(void)
 {
-    float w = width;
-    float h = height;
+    return (int)MIN(MAX(settingInteger(kSettingEnvironment), 0), kRoomCount - 1);
+}
 
-    if (w / h > kTubeAspect) {
-        w = h * kTubeAspect;
-    } else {
-        h = w / kTubeAspect;
+// Draws the room into _room, before what `commandBuffer` draws next, if the
+// Room setting has changed since it was drawn. It does not change otherwise:
+// the scene's pass scales it by the room light, and is drawn after it.
+- (void)encodeRoom:(id<MTLCommandBuffer>)commandBuffer
+{
+    int room = environment();
+
+    if (room != _roomDrawn) {
+        encodePass(commandBuffer, _room, MTLLoadActionDontCare, _roomPipeline,
+                   &(CRTUniforms){ .environment = (unsigned int)room }, nil, nil, nil);
+        _roomDrawn = room;
+    }
+}
+
+// The scene's two textures, for a drawable of `uniforms`' size.
+- (BOOL)makeScene:(id<MTLTexture> __strong [kSceneTextures])scene for:(const CRTUniforms *)uniforms
+{
+    for (int i = 0; i < kSceneTextures; i++) {
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:kSceneFormats[i]
+                                                                                        width:(NSUInteger)uniforms->output.x
+                                                                                       height:(NSUInteger)uniforms->output.y
+                                                                                    mipmapped:NO];
+        [desc setUsage:MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget];
+        [desc setStorageMode:MTLStorageModePrivate];
+        scene[i] = [_device newTextureWithDescriptor:desc];
+        [scene[i] setLabel:i == 0 ? @"Scene" : @"Scene wall"];
     }
 
-    w /= 1.0f + margin;
-    h /= 1.0f + margin;
-
-    return (simd_float4){ floorf((width - w) * 0.5f), floorf((height - h) * 0.5f), w, h };
+    return scene[0] && scene[1];
 }
 
-// The margin tubeRect leaves for the bezel with the current settings.
-static float tubeMargin(BOOL fullScreen)
+// Draws the scene for `uniforms` into _scene, before what `commandBuffer`
+// draws next, if it is not what _scene holds. Frames still in flight read
+// _scene before this pass writes it, as the queue runs them in order, and
+// keep the textures a drawable of another size has replaced.
+- (BOOL)encodeScene:(id<MTLCommandBuffer>)commandBuffer uniforms:(const CRTUniforms *)uniforms
 {
-    BOOL windowBezel = settingBool(kSettingBezel3D) && !fullScreen && settingBool(kSettingCRTEffects);
-    return windowBezel ? kWindowBezel : 0.0f;
+    if (_scene[0] && !juku_crt_scene_changed(uniforms, &_sceneDrawn)) {
+        return YES;
+    }
+
+    if (!_scene[0] || !simd_equal(uniforms->output, _sceneDrawn.output)) {
+        if (![self makeScene:_scene for:uniforms]) {
+            _scene[0] = _scene[1] = nil;
+            return NO;
+        }
+    }
+
+    [self encodeRoom:commandBuffer];
+    encodePass2(commandBuffer, _scene[0], _scene[1], MTLLoadActionDontCare, _scenePipeline, uniforms, _room, _badge, nil);
+    _sceneDrawn = *uniforms;
+    return YES;
 }
 
-- (CRTUniforms)uniformsForFrame:(const JukuFrame *)frame target:(id<MTLTexture>)target elapsed:(double)elapsed
-                       fullScreen:(BOOL)fullScreen
+// The Zoom setting, 0 to kZoomLevels − 1.
+static int zoomLevel(void)
 {
-    // Long enough and both decays are zero: nothing is left of the old picture.
-    float dt = (float)fmin(fmax(elapsed, 0.0), 10.0);
-    float scanlines = (float)settingDouble(kSettingScanlines);
-    float background = kBackgroundMax * fminf(fmaxf((float)settingDouble(kSettingBackground), 0.0f), 1.0f);
-    float frameLevel = kFrameMax * fminf(fmaxf((float)settingDouble(kSettingFrame), 0.0f), 1.0f);
-    BOOL bezel3d = settingBool(kSettingBezel3D);
+    return (int)MIN(MAX(settingInteger(kSettingZoom), 0), kZoomLevels - 1);
+}
 
-    return (CRTUniforms){
-        .view = tubeRect((float)[target width], (float)[target height], tubeMargin(fullScreen)),
-        // The core's raster starts at the start of the sync pulses.
-        .active = { -kVisibleStartUs * 8.0f, -kVisibleStartLines, JukuRasterBytes * 8.0f, JukuRasterLines },
-        .phosphor = {
-            srgbToLinear(kPhosphorRed), srgbToLinear(kPhosphorGreen), srgbToLinear(kPhosphorBlue),
-            (float)settingDouble(kSettingBrightness),
-        },
-        .background = simd_make_float4(kBackgroundColour * background, 0.0f),
-        .frame = simd_make_float4(kFrameColour * frameLevel, 0.0f),
-        .canvas = { (float)kCanvasWidth, (float)kCanvasHeight },
-        .output = { (float)[target width], (float)[target height] },
-        .decayFast = expf(-dt * 1000.0f / kPhosphorFastMs),
-        .decaySlow = expf(-dt * 1000.0f / kPhosphorSlowMs),
-        .afterglow = kPhosphorAfterglow,
-        .curvature = (float)settingDouble(kSettingCurvature),
-        .scanline = kScanlineSoft + (kScanlineSharp - kScanlineSoft) * fminf(fmaxf(scanlines, 0.0f), 1.0f),
-        .bloom = 0.15f,
+// The room left around the tube with the current settings: Zoom's, or none
+// with CRT Effects off, which draws the picture alone.
+static TubeMargins tubeMargins(void)
+{
+    return juku_crt_margins((uint32_t)zoomLevel(), settingBool(kSettingCRTEffects));
+}
+
+// The uniforms for a draw into `target` (core/src/crt.rs), `elapsed`
+// seconds after the last. `thumbnail`: the view of a snapshot's thumbnail
+// (kZoomThumbnail), never Real Size.
+- (CRTUniforms)uniformsForTarget:(id<MTLTexture>)target elapsed:(double)elapsed thumbnail:(BOOL)thumbnail
+{
+    JukuCrtSettings settings = {
+        .crtEffects = settingBool(kSettingCRTEffects),
+        .brightness = (float)settingDouble(kSettingBrightness),
+        .contrast = (float)settingDouble(kSettingContrast),
+        .scanlines = (float)settingDouble(kSettingScanlines),
         .glow = (float)settingDouble(kSettingGlow),
-        .vignette = 0.25f,
-        .bezel3d = bezel3d,
+        .pincushion = (float)settingDouble(kSettingPincushion),
+        .hPosition = (float)settingDouble(kSettingHPosition),
+        .vPosition = (float)settingDouble(kSettingVPosition),
+        .hSize = (float)settingDouble(kSettingHSize),
+        .vSize = (float)settingDouble(kSettingVSize),
+        .hLinearity = (float)settingDouble(kSettingHLinearity),
+        .vLinearity = (float)settingDouble(kSettingVLinearity),
+        .material = (uint32_t)MAX(settingInteger(kSettingMaterial), 0),
+        .environment = (uint32_t)environment(),
+        .room = (float)settingDouble(kSettingRoom),
+        .glassReflections = settingBool(kSettingGlassReflections),
+        .zoom = (uint32_t)zoomLevel(),
     };
+    CRTUniforms uniforms = { 0 };
+    juku_crt_uniforms(&settings, (float)[target width], (float)[target height], elapsed, _realSize, thumbnail, &uniforms);
+    return uniforms;
 }
 
 - (void)drawFrame:(const JukuFrame *)frame toDrawable:(id<CAMetalDrawable>)drawable elapsed:(double)elapsed
@@ -332,7 +391,7 @@ static float tubeMargin(BOOL fullScreen)
              bytesPerRow:JukuRasterBytes];
 
     id<MTLTexture> target = [drawable texture];
-    CRTUniforms uniforms = [self uniformsForFrame:frame target:target elapsed:elapsed fullScreen:_fullScreen];
+    CRTUniforms uniforms = [self uniformsForTarget:target elapsed:elapsed thumbnail:NO];
 
     id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
     dispatch_semaphore_t semaphore = _frameSemaphore;
@@ -340,17 +399,16 @@ static float tubeMargin(BOOL fullScreen)
         dispatch_semaphore_signal(semaphore);
     }];
 
-    encodePass(commandBuffer, _beam, MTLLoadActionDontCare, _decodePipeline, &uniforms, video, nil);
-    encodePass(commandBuffer, phosphor, MTLLoadActionDontCare, _persistPipeline, &uniforms, _beam, previous);
+    encodePass(commandBuffer, _beam, MTLLoadActionDontCare, _decodePipeline, &uniforms, video, nil, nil);
+    encodePass(commandBuffer, phosphor, MTLLoadActionDontCare, _persistPipeline, &uniforms, _beam, previous, nil);
 
-    if (settingBool(kSettingCRTEffects)) {
-        if (uniforms.bezel3d) {
-            encodeMipmaps(commandBuffer, _downsamplePipeline, phosphor);
-        }
-
-        encodePass(commandBuffer, target, MTLLoadActionDontCare, _crtPipeline, &uniforms, phosphor, nil);
+    if (settingBool(kSettingCRTEffects) && [self encodeScene:commandBuffer uniforms:&uniforms]) {
+        encodeMipmaps(commandBuffer, _downsamplePipeline, phosphor);
+        encodePass(commandBuffer, target, MTLLoadActionDontCare, _crtPipeline, &uniforms, phosphor, _scene[0], _scene[1]);
     } else {
-        encodePass(commandBuffer, target, MTLLoadActionDontCare, _flatPipeline, &uniforms, _beam, nil);
+        // With CRT Effects off the scene is not drawn: its textures go.
+        _scene[0] = _scene[1] = nil;
+        encodePass(commandBuffer, target, MTLLoadActionDontCare, _flatPipeline, &uniforms, _beam, nil, nil);
     }
 
     [commandBuffer presentDrawable:drawable];
@@ -385,17 +443,21 @@ static float tubeMargin(BOOL fullScreen)
              bytesPerRow:JukuRasterBytes];
 
     // A long time since the last picture: no afterglow from an old one.
-    CRTUniforms uniforms = [self uniformsForFrame:frame target:target elapsed:10.0 fullScreen:NO];
+    CRTUniforms uniforms = [self uniformsForTarget:target elapsed:10.0 thumbnail:YES];
     id<MTLCommandBuffer> commandBuffer = [_commandQueue commandBuffer];
-    encodePass(commandBuffer, beam, MTLLoadActionDontCare, _decodePipeline, &uniforms, video, nil);
-    encodePass(commandBuffer, phosphor, MTLLoadActionDontCare, _persistPipeline, &uniforms, beam, beam);
-    BOOL crt = settingBool(kSettingCRTEffects);
+    encodePass(commandBuffer, beam, MTLLoadActionDontCare, _decodePipeline, &uniforms, video, nil, nil);
+    encodePass(commandBuffer, phosphor, MTLLoadActionDontCare, _persistPipeline, &uniforms, beam, beam, nil);
+    id<MTLTexture> scene[kSceneTextures];
 
-    if (crt && uniforms.bezel3d) {
+    // The thumbnail's scene is its own too: the window's is of another size.
+    if (settingBool(kSettingCRTEffects) && [self makeScene:scene for:&uniforms]) {
         encodeMipmaps(commandBuffer, _downsamplePipeline, phosphor);
+        [self encodeRoom:commandBuffer];
+        encodePass2(commandBuffer, scene[0], scene[1], MTLLoadActionDontCare, _scenePipeline, &uniforms, _room, _badge, nil);
+        encodePass(commandBuffer, target, MTLLoadActionDontCare, _crtPipeline, &uniforms, phosphor, scene[0], scene[1]);
+    } else {
+        encodePass(commandBuffer, target, MTLLoadActionDontCare, _flatPipeline, &uniforms, beam, nil, nil);
     }
-
-    encodePass(commandBuffer, target, MTLLoadActionDontCare, crt ? _crtPipeline : _flatPipeline, &uniforms, crt ? phosphor : beam, nil);
 
     if (_cpuStorage == MTLStorageModeManaged) {
         id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];

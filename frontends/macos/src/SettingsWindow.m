@@ -3,7 +3,9 @@
 #import <AppKit/AppKit.h>
 
 #import "Roms.m"
+#import "Profiles.m"
 #import "Settings.m"
+#import "../../shared/CRTShared.h"
 #import "Strings.m"
 
 // The Settings window (spec §6.7): General (mouse, language), Display (the
@@ -26,7 +28,14 @@
     NSArray<NSView *> *_panes;
     NSInteger _pane;
     NSButton *_crtEffects;
-    NSButton *_bezel3d;
+    NSPopUpButton *_zoom;
+    NSTextField *_zoomLabel;
+    NSPopUpButton *_material;
+    NSTextField *_materialLabel;
+    NSPopUpButton *_environment;
+    NSButton *_glassReflections;
+    NSButton *_testPattern;
+    NSTextField *_environmentLabel;
     NSButton *_keyClick;
     NSButton *_driveSounds;
     NSButton *_driveIdleMute;
@@ -42,7 +51,11 @@
     NSPopUpButton *_systemRom;
     NSPopUpButton *_expansionRom;
     NSPopUpButton *_language;
-    NSButton *_restoreCrt;
+    NSPopUpButton *_profile;
+    NSTextField *_profileLabel;
+    NSButton *_saveProfile;
+    NSButton *_saveProfileAs;
+    NSButton *_showProfiles;
 }
 
 // The panes in toolbar order: the toolbar item's identifier, which is also
@@ -57,6 +70,19 @@ static NSString *const kPaneSymbols[kPaneCount] = {@"gearshape", @"display", @"s
 static NSArray *languageCodes(void)
 {
     return @[[NSNull null], @"en", @"et"];
+}
+
+// The sliders' widths: the profile buttons' width, and that of the Display
+// pane's sliders, which stand in pairs.
+static const CGFloat kSliderWidth = 265.0;
+static const CGFloat kPairedSliderWidth = 130.0;
+
+// A line parting a form's sections.
+static NSBox *formSeparator(void)
+{
+    NSBox *line = [[NSBox alloc] initWithFrame:NSZeroRect];
+    [line setBoxType:NSBoxSeparator];
+    return line;
 }
 
 static NSTextField *formLabel(NSString *key)
@@ -125,13 +151,26 @@ static NSView *paneView(NSGridView *grid)
     return pane;
 }
 
-- (NSSlider *)sliderFor:(NSString *)key min:(double)min max:(double)max
+- (NSSlider *)sliderFor:(NSString *)key min:(double)min max:(double)max width:(CGFloat)width
 {
     NSSlider *slider = [NSSlider sliderWithValue:settingDouble(key) minValue:min maxValue:max target:self action:@selector(sliderChanged:)];
     [slider setIdentifier:key];
     [slider setContinuous:YES];
-    [[slider widthAnchor] constraintEqualToConstant:220.0].active = YES;
+    [[slider widthAnchor] constraintEqualToConstant:width].active = YES;
     return slider;
+}
+
+// A slider as wide as the Display pane's profile buttons, so the column is
+// even.
+- (NSSlider *)sliderFor:(NSString *)key min:(double)min max:(double)max
+{
+    return [self sliderFor:key min:min max:max width:kSliderWidth];
+}
+
+// One of the Display pane's sliders, which stand in pairs (displayPane).
+- (NSSlider *)pairedSliderFor:(NSString *)key min:(double)min max:(double)max
+{
+    return [self sliderFor:key min:min max:max width:kPairedSliderWidth];
 }
 
 - (NSView *)generalPane
@@ -181,21 +220,95 @@ static NSView *paneView(NSGridView *grid)
 - (NSView *)displayPane
 {
     _crtEffects = [NSButton checkboxWithTitle:localized(@"CRT Effects") target:self action:@selector(crtEffectsChanged:)];
-    _bezel3d = [NSButton checkboxWithTitle:localized(@"3D Frame") target:self action:@selector(bezel3dChanged:)];
-    _restoreCrt = [NSButton buttonWithTitle:localized(@"Restore CRT Defaults") target:self action:@selector(restoreCrtDefaults:)];
+    // Zoom: its items in the order of the setting's values (core/src/crt.rs, ZOOM_MARGINS).
+    _zoom = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_zoom addItemsWithTitles:@[localized(@"Tube Only"), localized(@"Screen"), localized(@"Screen and Bezel"),
+                                localized(@"Screen and Badge"), localized(@"Whole Monitor")]];
+    [_zoom setTarget:self];
+    [_zoom setAction:@selector(zoomChanged:)];
+    _zoomLabel = formLabel(@"Zoom:");
+    // Material: the monitor's plastics (CRTShared.h), each item tagged
+    // with its setting's value.
+    _material = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_material addItemsWithTitles:@[localized(@"Satin Black"), localized(@"Glossy Brown"), localized(@"Matte Light Gray")]];
+    [[_material itemAtIndex:0] setTag:kMaterialSatin];
+    [[_material itemAtIndex:1] setTag:kMaterialGlossy];
+    [[_material itemAtIndex:2] setTag:kMaterialMatte];
+    [_material setTarget:self];
+    [_material setAction:@selector(materialChanged:)];
+    _materialLabel = formLabel(@"Material:");
+    // Room: the homes first, each item tagged with its setting's value
+    // (CRTShared.h), which stays as it was when the menu's order changes.
+    _environment = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_environment addItemsWithTitles:@[localized(@"At Home"), localized(@"At Home at Night"), localized(@"At School")]];
+    [[_environment itemAtIndex:0] setTag:kRoomHome];
+    [[_environment itemAtIndex:1] setTag:kRoomNight];
+    [[_environment itemAtIndex:2] setTag:kRoomSchool];
+    [_environment setTarget:self];
+    [_environment setAction:@selector(environmentChanged:)];
+    _environmentLabel = formLabel(@"Room:");
+    _glassReflections = [NSButton checkboxWithTitle:localized(@"Reflections on the Glass") target:self action:@selector(glassReflectionsChanged:)];
+    _testPattern = [NSButton checkboxWithTitle:localized(@"Show Test Pattern") target:self action:@selector(testPatternChanged:)];
+    // The CRT profile (Profiles.m): the pop-up chooses one, its items made
+    // afresh in updateProfiles; the buttons save and show them.
+    _profile = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_profile setTarget:self];
+    [_profile setAction:@selector(profileChanged:)];
+    _profileLabel = formLabel(@"Profile:");
+    _saveProfile = [NSButton buttonWithTitle:localized(@"Save") target:self action:@selector(saveProfile:)];
+    _saveProfileAs = [NSButton buttonWithTitle:localized(@"Save As…") target:self action:@selector(saveProfileAs:)];
+    _showProfiles = [NSButton buttonWithTitle:localized(@"Show in Finder") target:self action:@selector(showProfiles:)];
+    NSStackView *profileButtons = [NSStackView stackViewWithViews:@[_saveProfile, _saveProfileAs, _showProfiles]];
+    [profileButtons setSpacing:8.0];
 
-    NSGridView *grid = formGrid(@[
-        @[[NSGridCell emptyContentView], _crtEffects],
-        @[formLabel(@"Curvature:"), _sliders[kSettingCurvature]],
-        @[formLabel(@"Scanlines:"), _sliders[kSettingScanlines]],
-        @[formLabel(@"Glow:"), _sliders[kSettingGlow]],
-        @[formLabel(@"Background:"), _sliders[kSettingBackground]],
-        @[formLabel(@"Frame:"), _sliders[kSettingFrame]],
-        @[[NSGridCell emptyContentView], _bezel3d],
-        @[formLabel(@"Brightness:"), _sliders[kSettingBrightness]],
-        @[[NSGridCell emptyContentView], _restoreCrt],
-    ]);
-    padRows(grid, @[@8], @[]);
+    // The profile; the monitor's controls, its knobs and its geometry; the
+    // CRT's emulation, the tube's look; and the monitor and the room round
+    // it: all a profile holds but CRT Effects. Lines part the sections. The sliders stand in pairs, horizontal and
+    // vertical side by side, as on a monitor's panel, in two columns of a
+    // label and a slider, all as wide; the other rows' controls span both.
+    NSView *none = [NSGridCell emptyContentView];
+    NSArray<NSArray<NSView *> *> *rows = @[
+        @[none, _crtEffects, none, none],
+        @[_profileLabel, _profile, none, none],
+        @[none, profileButtons, none, none],
+        @[formSeparator(), none, none, none],
+        @[formLabel(@"Brightness:"), _sliders[kSettingBrightness], formLabel(@"Contrast:"), _sliders[kSettingContrast]],
+        @[formLabel(@"H-Position:"), _sliders[kSettingHPosition], formLabel(@"V-Position:"), _sliders[kSettingVPosition]],
+        @[formLabel(@"H-Size:"), _sliders[kSettingHSize], formLabel(@"V-Size:"), _sliders[kSettingVSize]],
+        @[formLabel(@"H-Linearity:"), _sliders[kSettingHLinearity], formLabel(@"V-Linearity:"), _sliders[kSettingVLinearity]],
+        @[formLabel(@"Pincushion:"), _sliders[kSettingPincushion], none, none],
+        @[none, _testPattern, none, none],
+        @[formSeparator(), none, none, none],
+        @[formLabel(@"Scanlines:"), _sliders[kSettingScanlines], formLabel(@"Glow:"), _sliders[kSettingGlow]],
+        @[formSeparator(), none, none, none],
+        @[_zoomLabel, _zoom, none, none],
+        @[_materialLabel, _material, none, none],
+        @[_environmentLabel, _environment, none, none],
+        @[formLabel(@"Room Light:"), _sliders[kSettingRoom], none, none],
+        @[none, _glassReflections, none, none],
+    ];
+    NSGridView *grid = formGrid(rows);
+    [[grid columnAtIndex:2] setXPlacement:NSGridCellPlacementTrailing];
+    // Space between the pairs' columns, beyond the grid's own.
+    [[grid columnAtIndex:2] setLeadingPadding:12.0];
+
+    for (NSInteger row = 0; row < (NSInteger)[rows count]; row++) {
+        NSArray<NSView *> *views = rows[row];
+
+        if ([views[0] isKindOfClass:[NSBox class]]) {
+            // A line across the form, with the same room above and below.
+            [grid mergeCellsInHorizontalRange:NSMakeRange(0, 4) verticalRange:NSMakeRange(row, 1)];
+            [[grid rowAtIndex:row] setRowAlignment:NSGridRowAlignmentNone];
+            [[grid rowAtIndex:row] setYPlacement:NSGridCellPlacementCenter];
+            [[grid cellForView:views[0]] setXPlacement:NSGridCellPlacementFill];
+            [[grid rowAtIndex:row] setTopPadding:2.0];
+            [[grid rowAtIndex:row + 1] setTopPadding:2.0];
+        } else if (views[2] == none && ![views[1] isKindOfClass:[NSSlider class]]) {
+            [grid mergeCellsInHorizontalRange:NSMakeRange(1, 3) verticalRange:NSMakeRange(row, 1)];
+        }
+    }
+
+    padRows(grid, @[@1], @[]);
     return paneView(grid);
 }
 
@@ -230,12 +343,18 @@ static NSView *paneView(NSGridView *grid)
 - (void)build
 {
     _sliders = @{
-        kSettingCurvature: [self sliderFor:kSettingCurvature min:0.0 max:0.12],
-        kSettingScanlines: [self sliderFor:kSettingScanlines min:0.0 max:1.0],
-        kSettingGlow: [self sliderFor:kSettingGlow min:0.0 max:0.4],
-        kSettingBackground: [self sliderFor:kSettingBackground min:0.0 max:1.0],
-        kSettingFrame: [self sliderFor:kSettingFrame min:0.0 max:1.0],
-        kSettingBrightness: [self sliderFor:kSettingBrightness min:0.5 max:1.5],
+        kSettingBrightness: [self pairedSliderFor:kSettingBrightness min:0.0 max:1.0],
+        kSettingContrast: [self pairedSliderFor:kSettingContrast min:0.5 max:1.5],
+        kSettingHPosition: [self pairedSliderFor:kSettingHPosition min:0.0 max:2.0],
+        kSettingVPosition: [self pairedSliderFor:kSettingVPosition min:0.0 max:2.0],
+        kSettingHSize: [self pairedSliderFor:kSettingHSize min:0.0 max:2.0],
+        kSettingVSize: [self pairedSliderFor:kSettingVSize min:0.0 max:2.0],
+        kSettingHLinearity: [self pairedSliderFor:kSettingHLinearity min:0.0 max:2.0],
+        kSettingVLinearity: [self pairedSliderFor:kSettingVLinearity min:0.0 max:2.0],
+        kSettingPincushion: [self pairedSliderFor:kSettingPincushion min:0.0 max:2.0],
+        kSettingScanlines: [self pairedSliderFor:kSettingScanlines min:0.0 max:1.0],
+        kSettingGlow: [self pairedSliderFor:kSettingGlow min:0.0 max:0.4],
+        kSettingRoom: [self pairedSliderFor:kSettingRoom min:0.0 max:1.0],
         kSettingMouseSensitivity: [self sliderFor:kSettingMouseSensitivity min:0.1 max:2.0],
         kSettingDriveSoundsVolume: [self sliderFor:kSettingDriveSoundsVolume min:0.0 max:2.0],
         kSettingDriveSoundsSpread: [self sliderFor:kSettingDriveSoundsSpread min:0.0 max:1.0],
@@ -366,7 +485,21 @@ static NSView *paneView(NSGridView *grid)
 - (void)defaultsChanged:(NSNotification *)notification
 {
     [_crtEffects setState:settingBool(kSettingCRTEffects) ? NSControlStateValueOn : NSControlStateValueOff];
-    [_bezel3d setState:settingBool(kSettingBezel3D) ? NSControlStateValueOn : NSControlStateValueOff];
+    // Zoom frames the CRT picture: with CRT Effects off there is nothing
+    // round the tube to show.
+    BOOL crt = settingBool(kSettingCRTEffects);
+    [_zoom selectItemAtIndex:MIN(MAX(settingInteger(kSettingZoom), 0), [_zoom numberOfItems] - 1)];
+    [_zoom setEnabled:crt];
+    [_zoomLabel setTextColor:crt ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_material selectItemWithTag:MIN(MAX(settingInteger(kSettingMaterial), 0), kMaterialCount - 1)];
+    [_material setEnabled:crt];
+    [_materialLabel setTextColor:crt ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_environment selectItemWithTag:MIN(MAX(settingInteger(kSettingEnvironment), 0), kRoomCount - 1)];
+    [_environment setEnabled:crt];
+    [_environmentLabel setTextColor:crt ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_glassReflections setState:settingBool(kSettingGlassReflections) ? NSControlStateValueOn : NSControlStateValueOff];
+    [_glassReflections setEnabled:crt];
+    [_testPattern setState:testPatternShown() ? NSControlStateValueOn : NSControlStateValueOff];
     [_keyClick setState:settingBool(kSettingKeyClick) ? NSControlStateValueOn : NSControlStateValueOff];
     [_driveSounds setState:settingBool(kSettingDriveSounds) ? NSControlStateValueOn : NSControlStateValueOff];
     [_driveIdleMute setState:settingBool(kSettingDriveIdleMute) ? NSControlStateValueOn : NSControlStateValueOff];
@@ -388,15 +521,7 @@ static NSView *paneView(NSGridView *grid)
         [_sliders[key] setDoubleValue:settingDouble(key)];
     }
 
-    // Only the app's own domain: the registered defaults are not changes.
-    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] persistentDomainForName:[[NSBundle mainBundle] bundleIdentifier]];
-    BOOL changed = NO;
-
-    for (NSString *key in crtSettingKeys()) {
-        changed = changed || saved[key] != nil;
-    }
-
-    [_restoreCrt setEnabled:changed];
+    [self updateProfiles];
 
     [self updateSystemRom];
     [self updateExpansionRom];
@@ -421,9 +546,29 @@ static NSView *paneView(NSGridView *grid)
     setSetting(kSettingCRTEffects, @([sender state] == NSControlStateValueOn));
 }
 
-- (void)bezel3dChanged:(NSButton *)sender
+- (void)zoomChanged:(NSPopUpButton *)sender
 {
-    setSetting(kSettingBezel3D, @([sender state] == NSControlStateValueOn));
+    setSetting(kSettingZoom, @([sender indexOfSelectedItem]));
+}
+
+- (void)testPatternChanged:(NSButton *)sender
+{
+    setTestPatternShown([sender state] == NSControlStateValueOn);
+}
+
+- (void)glassReflectionsChanged:(NSButton *)sender
+{
+    setSetting(kSettingGlassReflections, @([sender state] == NSControlStateValueOn));
+}
+
+- (void)materialChanged:(NSPopUpButton *)sender
+{
+    setSetting(kSettingMaterial, @([sender selectedTag]));
+}
+
+- (void)environmentChanged:(NSPopUpButton *)sender
+{
+    setSetting(kSettingEnvironment, @([sender selectedTag]));
 }
 
 - (void)keyClickChanged:(NSButton *)sender
@@ -538,13 +683,81 @@ static NSView *paneView(NSGridView *grid)
     setSettingLanguage(code == [NSNull null] ? nil : code);
 }
 
-// Back to the registered defaults; CRT Effects and 3D Frame on or off are
-// left alone.
-- (void)restoreCrtDefaults:(NSButton *)sender
+// The Profile pop-up's items: the bundled profiles, then the user's, read
+// afresh, with the current one chosen and marked (modified) when the
+// settings differ from it, or Custom when it is gone. Profiles are chosen
+// and saved only with CRT Effects on; Save only into the user's own.
+- (void)updateProfiles
 {
-    for (NSString *key in crtSettingKeys()) {
-        [[NSUserDefaults standardUserDefaults] removeObjectForKey:key];
+    BOOL crt = settingBool(kSettingCRTEffects);
+    CRTProfile *current = currentProfile();
+    NSArray *user = userProfiles();
+    [_profile removeAllItems];
+    NSMenu *menu = [_profile menu];
+
+    NSMenuItem *selected = nil;
+
+    if (!current) {
+        selected = [menu addItemWithTitle:localized(@"Custom") action:NULL keyEquivalent:@""];
+        [selected setEnabled:NO];
+        [menu addItem:[NSMenuItem separatorItem]];
     }
+
+    for (NSArray *group in @[bundledProfiles(), user]) {
+        if (group == user && [user count] > 0) {
+            [menu addItem:[NSMenuItem separatorItem]];
+        }
+
+        for (CRTProfile *profile in group) {
+            NSMenuItem *item = [menu addItemWithTitle:[profile title] action:NULL keyEquivalent:@""];
+            [item setRepresentedObject:profile];
+
+            if (current && [[profile name] isEqualToString:[current name]]) {
+                [item setTitle:currentProfileTitle()];
+                selected = item;
+            }
+        }
+    }
+
+    [_profile selectItem:selected];
+    [_profile setEnabled:crt];
+    [_profileLabel setTextColor:crt ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_saveProfile setEnabled:crt && current && ![current bundled] && profileModified(current)];
+    [_saveProfileAs setEnabled:crt];
+}
+
+// Profiles added or changed in Finder show when the window is back.
+- (void)windowDidBecomeKey:(NSNotification *)notification
+{
+    [self updateProfiles];
+}
+
+- (void)profileChanged:(NSPopUpButton *)sender
+{
+    CRTProfile *profile = [[sender selectedItem] representedObject];
+
+    if (profile) {
+        applyProfile(profile);
+    }
+
+    [self updateProfiles];
+}
+
+- (void)saveProfile:(NSButton *)sender
+{
+    saveCurrentProfile();
+    [self updateProfiles];
+}
+
+- (void)saveProfileAs:(NSButton *)sender
+{
+    saveProfileAs();
+    [self updateProfiles];
+}
+
+- (void)showProfiles:(NSButton *)sender
+{
+    showProfilesFolder();
 }
 
 - (void)sliderChanged:(NSSlider *)sender

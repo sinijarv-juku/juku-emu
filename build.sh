@@ -119,6 +119,12 @@ for i in resources/roms/*.bin; do
     _link $i $APPDIR/Resources/roms/${i:t}
 done
 
+# The bundled CRT profiles, shared with the other front-ends (spec §6.9).
+mkdir -p "$APPDIR/Resources/CRT Profiles"
+for i in resources/crt-profiles/*.jukucrt; do
+    _link $i "$APPDIR/Resources/CRT Profiles/${i:t}"
+done
+
 # The strings shared with the other front-ends become each language's
 # Localizable.strings, next to the Mac's own .lproj files.
 for i in resources/strings/*.strings; do
@@ -173,7 +179,7 @@ plutil -replace CFBundleShortVersionString -string $SHORT_VERSION $APPEX/Content
 plutil -replace CFBundleVersion -string $BUILD_NUMBER $APPEX/Contents/Info.plist
 codesign --force --sign - --entitlements $MAC/src/thumbnail/Thumbnail.entitlements $APPEX
 
-_metal $APPDIR/Resources/default.metallib $MAC/src/Shaders.metal $MAC/src/ShaderTypes.h build.sh
+_metal $APPDIR/Resources/default.metallib $MAC/src/Shaders.metal frontends/shared/CRTShared.h frontends/shared/CRTPasses.h build.sh
 
 # App icon: actool compiles the Icon Composer bundle into Assets.car and a
 # fallback Juku.icns, only when one of its files is newer. The paths are

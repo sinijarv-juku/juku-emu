@@ -165,6 +165,31 @@ python3 tools/keycap_glyphs.py 'SofiaSans[wght].ttf'   # weight 700 by default
 
 A test checks that every legend has its outlines.
 
+The Электроника badge on the monitor's front (Zoom: Whole Monitor) is drawn
+by the core, `core/src/badge.rs`, into a small bitmap that both front-ends'
+CRT passes use as a texture (spec §7.3a). Its letters are line segments:
+`tools/badge_glyphs.py` draws them and writes them between the `badge
+strokes` markers of `badge.rs`; run it after changing one:
+
+```sh
+python3 tools/badge_glyphs.py
+```
+
+## The monitor's geometry
+
+The CRT passes draw the monitor's front and glass after a CAD model of the
+VR201's (DD §8), with its dimensions in millimeters in
+`frontends/shared/CRTShared.h` (spec §7.3a). What follows from them for the shader's camera, 650 mm in
+front of the faceplate (the screen's unit, the glass's aspect as seen, the
+front's extent and the Zoom setting's margins), `tools/monitor_geometry.py`
+works out and prints. After changing a dimension, run it and copy the values
+marked "derived" into `CRTShared.h`, which both shaders and the core's
+`crt` module take them from:
+
+```sh
+python3 tools/monitor_geometry.py
+```
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the tests and builds both

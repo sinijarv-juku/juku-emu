@@ -29,8 +29,8 @@ macOS and Windows.
   for the CRT display, and its own resources (`resources/`: the plist, the
   icon, `InfoPlist.strings`).
 - `frontends/windows/` is the Windows layer: Rust with the `windows` crate,
-  Win32 and Direct3D 12, calling the core's Rust API directly. The plan,
-  the decisions taken and the as-built notes are in spec §11. `frontends/windows/thumbnail/` is Explorer's thumbnail
+  Win32 and Direct3D 12, calling the core's Rust API directly, described
+  in spec §11. `frontends/windows/thumbnail/` is Explorer's thumbnail
   handler for snapshots, a DLL. The macOS app is the reference for
   behavior.
 - `resources/` holds what the front-ends share: the ROM images in `roms/`
@@ -45,7 +45,10 @@ Read the relevant section before changing behavior, and update it in the same
 change. The documents are kept in step with the code. Write them as a
 professional technical writer would: neutral and factual, with no hype or
 marketing tone, in American spelling (behavior, color, center, gray,
-catalog, startup). Nothing has been tried on a real machine, so do not
+catalog, startup). Describe the code as it is: when it changes, rewrite
+the description instead of adding an "as built" note beside it, and keep
+the reason for a choice, not the history of how it was reached (git has
+that). Nothing has been tried on a real machine, so do not
 state that the emulation matches the hardware: say what it is based on,
 or that programs should behave as they would there.
 
@@ -55,6 +58,11 @@ or that programs should behave as they would there.
 - `docs/Juku_machine_description.md`: how the real machine works (memory and
   I/O maps, devices, keyboard, video, boot, RomBios interface). The spec cites
   it as "MD §n".
+- `docs/Juku_display_description.md`: the display, for modeling it: the
+  Juku's video signal as the monitor sees it, the МС6105 monitor's and its
+  tube's documented data, and what photos show of the picture, the glass
+  and the case. All display information goes here; the spec cites it as
+  "DD §n".
 - `README.md`: for people using the app: its features, installation, use
   (the menus, the shortcuts on both systems) and the screenshots in
   `docs/images/`. A change users see goes in here too.
@@ -187,12 +195,40 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
   replay (spec §6.4); change the look there, not in a front-end.
   `glyphs.rs` is made by `tools/keycap_glyphs.py`: run it again after
   changing a legend (docs/Development.md), never edit it.
-- **Two copies of the shaders.** `frontends/macos/src/Shaders.metal` and
-  `frontends/windows/src/Shaders.hlsl` hold the same passes with the same
-  constants; a change to the picture goes into both. The HLSL is
-  compiled by `build.rs` with warnings as errors: `line`, `flat` and `out`
-  are HLSL keywords, and fxc takes an early return in a function for a use
-  of an uninitialized value.
+- **The CRT display's host side is the core's.** `core/src/crt.rs`
+  works out the uniforms of a draw, the Zoom setting's margins, the
+  tube's place and the View menu's window sizes, and `crt/profile.rs`
+  reads and writes CRT profiles' files; both front-ends call it (spec §2).
+  Change them there, not in `Renderer.m`, `Main.m`, `Profiles.m` or their
+  Windows modules. `Core.m` declares `JukuCrtSettings`, `TubeMargins` and
+  `JukuProfileValues` as the core lays them out, and checks
+  `CRTUniforms`' offsets against `crt::CrtUniforms`.
+- **The monitor badge's lettering and emblem are the core's.**
+  `core/src/badge.rs` draws them into a bitmap that both CRT passes use as
+  a texture; the shaders only light it. Its letters are made by
+  `tools/badge_glyphs.py`: run it again after changing one, never edit
+  them.
+- **Blender renders on the GPU.** Cycles uses the CPU unless told
+  otherwise, even from the command line; render with the GPU: `blender -b
+  file.blend -f 1 -- --cycles-device OPTIX` on Windows (its NVIDIA card),
+  `METAL` on the Mac. Without the flag, a script run with `-P` has to set
+  `scene.cycles.device = 'GPU'` and the Cycles preferences'
+  `compute_device_type` itself.
+- **One copy of the shaders, for Metal and HLSL.** The CRT passes are
+  `frontends/shared/CRTPasses.h`'s, and their constants and uniforms
+  `frontends/shared/CRTShared.h`'s; `Shaders.metal` and `Shaders.hlsl`
+  hold only the entry points and the decode pass (spec §2). `Renderer.m`
+  includes `CRTShared.h` too, and `core/build.rs` writes the core's
+  `crt` module's constants from it: change a constant there, never in a
+  shader or a front-end. Both headers must stay what Metal and HLSL (and for
+  `CRTShared.h`, C) read: a texture is read through `CRT_SAMPLE` or
+  `CRT_LOAD`, the uniforms passed as `CRT_UNIFORMS u`, an out parameter
+  is `CRT_OUT(type)`; outside `CRTShared.h`'s shaders' section a value is
+  numbers alone, a float's with a decimal point and no `f`. The HLSL is
+  compiled by `build.rs` with warnings as errors, so the code keeps to
+  fxc's rules: `line`, `flat` and `out` are HLSL keywords, and fxc takes
+  an early return in a function for a use of an uninitialized value. A
+  change compiles on Windows only; build the Mac app to check Metal.
 - **The Windows artwork is made, not drawn.** `frontends/windows/resources/Juku.ico`
   and the installer's `Wizard*Image-*.png` come from the Mac's `Juku.icon`
   through `make_artwork.ps1`; after changing the Mac icon, run it and commit

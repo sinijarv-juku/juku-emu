@@ -5,3 +5,4 @@ target
 !.github
 !.cargo
 floppies
+__pycache__

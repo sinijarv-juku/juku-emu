@@ -86,6 +86,11 @@ static const double kCursorIdleSeconds = 3.0;
 - (void)showNote:(NSString *)note;
 // The screen as a PNG for a snapshot's thumbnail, or nil.
 - (NSData *)thumbnailPNG;
+// Real Size: in full screen the monitor is drawn as large as it is. Leaving
+// full screen turns it off.
+@property(nonatomic) BOOL realSize;
+// Whether the size of the window's screen is known, which Real Size needs.
+- (BOOL)canShowRealSize;
 
 @end
 
@@ -105,6 +110,7 @@ static const double kCursorIdleSeconds = 3.0;
     uint8_t _mouseButtons;
     // Full screen: the cursor hides after kCursorIdleSeconds without movement.
     NSTimer *_cursorTimer;
+    BOOL _inFullScreen;                 // between entering full screen and starting to leave it
     CFTimeInterval _cursorMovedAt;
     // Title bar: drive lights and the measured warp speed.
     CFTimeInterval _driveLitUntil[2];
@@ -115,6 +121,7 @@ static const double kCursorIdleSeconds = 3.0;
     CFTimeInterval _noteUntil;
     // Drawing: see -displayLinkFired:.
     JukuFrame _seen;                // the last Juku frame looked at
+    JukuFrame _testPattern;         // drawn in place of the Juku's frames while Show Test Pattern is on
     uint64_t _drawnSeq;             // the last Juku frame drawn
     CFTimeInterval _settleUntil;    // drawing goes on until then
     CFTimeInterval _lastDraw;
@@ -138,6 +145,7 @@ static const double kCursorIdleSeconds = 3.0;
         _audio = audio;
         _renderer = renderer;
         _disks = disks;
+        juku_crt_test_pattern(&_testPattern);
         [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
 
         [self setWantsLayer:YES];
@@ -166,6 +174,33 @@ static const double kCursorIdleSeconds = 3.0;
 - (BOOL)acceptsFirstResponder
 {
     return YES;
+}
+
+// View → Zoom In and Zoom Out, Cmd-+ and Cmd-−, by the key's own
+// character, as its keycap shows it: + (or =, where + needs Shift, as on a
+// US keyboard) and −. The menus match a key equivalent by the character the
+// key gives with Cmd held, which a keyboard layout may make another: one
+// that types US characters with Cmd gives − for the Estonian keyboard's +
+// key. The window's views see a key equivalent before the menus do.
+- (BOOL)performKeyEquivalent:(NSEvent *)event
+{
+    NSEventModifierFlags flags = [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+
+    if ([event type] == NSEventTypeKeyDown && (flags & ~NSEventModifierFlagShift) == NSEventModifierFlagCommand) {
+        NSString *key = [event charactersByApplyingModifiers:0];
+
+        if ([key isEqualToString:@"+"] || [key isEqualToString:@"="]) {
+            [NSApp sendAction:@selector(zoomIn:) to:nil from:self];
+            return YES;
+        }
+
+        if ([key isEqualToString:@"-"]) {
+            [NSApp sendAction:@selector(zoomOut:) to:nil from:self];
+            return YES;
+        }
+    }
+
+    return [super performKeyEquivalent:event];
 }
 
 // Keys go to the Juku by position. Cmd combinations belong to the menus, and
@@ -347,10 +382,14 @@ static const double kCursorIdleSeconds = 3.0;
 - (void)windowDidEnterFullScreen:(NSNotification *)notification
 {
     [self hideIdleCursor];
+    _inFullScreen = YES;
+    [self applyRealSize];
 }
 
 - (void)windowWillExitFullScreen:(NSNotification *)notification
 {
+    _inFullScreen = NO;
+    [self setRealSize:NO];
     [_cursorTimer invalidate];
     _cursorTimer = nil;
     [NSCursor setHiddenUntilMouseMoves:NO];
@@ -477,6 +516,7 @@ static const double kCursorIdleSeconds = 3.0;
         [center addObserver:self selector:@selector(windowWillClose:) name:NSWindowWillCloseNotification object:[self window]];
         [center addObserver:self selector:@selector(windowDidResignKey:) name:NSWindowDidResignKeyNotification object:[self window]];
         [center addObserver:self selector:@selector(setNeedsRedraw) name:NSUserDefaultsDidChangeNotification object:nil];
+        [center addObserver:self selector:@selector(setNeedsRedraw) name:kTestPatternDidChangeNotification object:nil];
         [center addObserver:self selector:@selector(setNeedsRedraw) name:NSWindowDidChangeOcclusionStateNotification object:[self window]];
         [center addObserver:self selector:@selector(windowDidEnterFullScreen:) name:NSWindowDidEnterFullScreenNotification object:[self window]];
         [center addObserver:self selector:@selector(windowWillExitFullScreen:) name:NSWindowWillExitFullScreenNotification object:[self window]];
@@ -507,6 +547,46 @@ static const double kCursorIdleSeconds = 3.0;
     [self resizeLayer];
 }
 
+// ---- Real Size ----------------------------------------------------------------
+// The drawable's pixels to a millimeter of the window's screen, from the
+// size the display reports (its EDID's), or 0 if it reports none: a screen's
+// points are as many of the drawable's pixels as its backing scale says,
+// whatever resolution the display is set to.
+- (float)pixelsPerMillimeter
+{
+    NSScreen *screen = [[self window] screen];
+    CGSize size = CGDisplayScreenSize([[screen deviceDescription][@"NSScreenNumber"] unsignedIntValue]);
+
+    if (!screen || size.width <= 0.0) {
+        return 0.0f;
+    }
+
+    return (float)([screen frame].size.width * [screen backingScaleFactor] / size.width);
+}
+
+- (BOOL)canShowRealSize
+{
+    return [self pixelsPerMillimeter] > 0.0f;
+}
+
+// The renderer draws at Real Size once the window is in full screen: on the
+// way there it keeps the Zoom setting's view.
+- (void)applyRealSize
+{
+    float size = _realSize && _inFullScreen ? [self pixelsPerMillimeter] : 0.0f;
+
+    if (size != [_renderer realSize]) {
+        [_renderer setRealSize:size];
+        [self setNeedsRedraw];
+    }
+}
+
+- (void)setRealSize:(BOOL)realSize
+{
+    _realSize = realSize;
+    [self applyRealSize];
+}
+
 - (void)resizeLayer
 {
     NSSize size = [self convertSizeToBacking:[self bounds].size];
@@ -514,6 +594,9 @@ static const double kCursorIdleSeconds = 3.0;
     if (size.width <= 0 || size.height <= 0) {
         return;
     }
+
+    // The window may be on another screen now.
+    [self applyRealSize];
 
     CGSize current = [_metalLayer drawableSize];
 
@@ -820,6 +903,13 @@ static const double kCursorIdleSeconds = 3.0;
     CFTimeInterval now = CACurrentMediaTime();
     const JukuFrame *frame = juku_frame(_machine);
 
+    // The test pattern in place of the Juku's picture, at the Juku's frame
+    // rate. The machine runs on; snapshots keep its picture (thumbnailPNG).
+    if (testPatternShown()) {
+        _testPattern.seq = frame->seq;
+        frame = &_testPattern;
+    }
+
     if (frame->seq != _seen.seq) {
         _seen.seq = frame->seq;
 
@@ -841,7 +931,6 @@ static const double kCursorIdleSeconds = 3.0;
     }
 
     @autoreleasepool {
-        [_renderer setFullScreen:[self fullScreen]];
         [_renderer drawFrame:frame toDrawable:[_metalLayer nextDrawable] elapsed:now - _phosphorTime];
     }
 

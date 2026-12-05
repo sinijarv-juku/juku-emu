@@ -7,10 +7,11 @@
 //! own: the Windows profile functions do not read UTF-8. Keys have the names
 //! of the Mac's defaults; a list is a section of its own with numbered keys.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use crate::renderer::CrtSettings;
+use crate::profiles;
+use crate::renderer::{CrtSettings, ZOOM_LEVELS};
 
 // Sections. The single settings are in Settings; lists (the drives, Recent
 // Images) have sections of their own, written by their modules.
@@ -22,13 +23,28 @@ pub const SECTION_RECENT_DISKS: &str = "RecentDisks";
 
 // Keys of the Settings section: the Mac's NSUserDefaults keys (Settings.m).
 pub const CRT_EFFECTS: &str = "CRTEffects";
-pub const CRT_CURVATURE: &str = "CRTCurvature";
+pub const CRT_PINCUSHION: &str = "CRTPincushion"; // the picture's bow, 0–2: in … straight (1) … out, as measured
 pub const CRT_SCANLINES: &str = "CRTScanlines";
 pub const CRT_GLOW: &str = "CRTGlow";
-pub const CRT_BACKGROUND: &str = "CRTBackground"; // unlit face level, 0–1
-pub const CRT_FRAME: &str = "CRTFrame"; // monitor frame level, 0–1
-pub const CRT_BEZEL_3D: &str = "CRTBezel3D"; // the frame's inner wall in perspective
-pub const CRT_BRIGHTNESS: &str = "CRTBrightness";
+pub const CRT_MATERIAL: &str = "CRTMaterial"; // the monitor's plastic: renderer::MATERIAL_*
+pub const CRT_ROOM: &str = "CRTRoom"; // the room light, 0–1
+pub const CRT_ENVIRONMENT: &str = "CRTEnvironment"; // the room round the monitor: renderer::ROOM_*
+pub const CRT_GLASS_REFLECTIONS: &str = "CRTGlassReflections"; // the glass mirrors the room in front of the monitor
+pub const CRT_PROFILE: &str = "CRTProfile"; // the CRT profile last chosen or saved, by name (profiles.rs)
+/// Show Test Pattern (spec §7.3a): the test pattern in place of the Juku's
+/// picture. It hides the picture, so `bool_setting` and `set_bool_setting`
+/// keep it in memory, never in the file: it lasts until it is turned off or
+/// Juku quits.
+pub const CRT_TEST_PATTERN: &str = "CRTTestPattern";
+pub const CRT_ZOOM: &str = "CRTZoom"; // how much of the monitor shows: 0 the glass alone … 4 all of it
+pub const CRT_BRIGHTNESS: &str = "CRTBlackLevel"; // the beam's black level, 0–1: 0.5 is cutoff
+pub const CRT_CONTRAST: &str = "CRTContrast"; // the picture's gain, 0.5–1.5
+pub const CRT_H_POSITION: &str = "CRTHPosition"; // the raster's place and size, 0–2: left … centered (1) … right (kPositionRange)
+pub const CRT_V_POSITION: &str = "CRTVPosition"; // down … centered (1) … up
+pub const CRT_H_SIZE: &str = "CRTHSize"; // narrower … nominal (1) … wider (kSizeRange)
+pub const CRT_V_SIZE: &str = "CRTVSize"; // shorter … nominal (1) … taller
+pub const CRT_H_LINEARITY: &str = "CRTHLinearity"; // edges magnified … even (1) … middle magnified (kLinearityRange)
+pub const CRT_V_LINEARITY: &str = "CRTVLinearity"; // the same down
 pub const MOUSE_SENSITIVITY: &str = "MouseSensitivity"; // Juku counts per mouse count
 pub const KEY_CLICK: &str = "KeyClick"; // RomBios key click on/off
 pub const DRIVE_SOUNDS: &str = "DriveSounds"; // floppy drive sounds on/off
@@ -45,10 +61,6 @@ pub const DEBUGGER_PORT: &str = "DebuggerPort"; // its TCP port on 127.0.0.1; no
 pub const LANGUAGE: &str = "Language"; // "en" or "et"; absent = the system's (§11.4)
 pub const APPEARANCE: &str = "Appearance"; // "light" or "dark"; absent = Windows' setting (§11.5)
 pub const KEYBOARD_TAGS: &str = "KeyboardTags"; // PC key tags in the Keyboard window: 0 where different, 1 all, 2 off
-
-/// The CRT sliders, which Restore CRT Defaults resets (Settings.m,
-/// crtSettingKeys).
-pub const CRT_SLIDERS: [&str; 6] = [CRT_CURVATURE, CRT_SCANLINES, CRT_GLOW, CRT_BACKGROUND, CRT_FRAME, CRT_BRIGHTNESS];
 
 pub const DEFAULT_MOUSE_SENSITIVITY: f64 = 0.5;
 pub const DEFAULT_DEBUGGER_PORT: u16 = 5104;
@@ -210,19 +222,25 @@ pub fn set_string_setting(key: &str, value: Option<&str>) {
     set(SECTION_SETTINGS, key, value);
 }
 
-/// True if the Settings section holds any of `keys`: they are not at their
-/// defaults.
-pub fn has_any(keys: &[&str]) -> bool {
-    keys.iter().any(|key| get(SECTION_SETTINGS, key).is_some())
+thread_local! {
+    static TEST_PATTERN: Cell<bool> = const { Cell::new(false) };
 }
 
-/// A yes-or-no setting, written 1 or 0.
+/// A yes-or-no setting, written 1 or 0; Show Test Pattern is not written.
 pub fn bool_setting(key: &str, default: bool) -> bool {
+    if key == CRT_TEST_PATTERN {
+        return TEST_PATTERN.get();
+    }
+
     get(SECTION_SETTINGS, key).map_or(default, |v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 pub fn set_bool_setting(key: &str, value: bool) {
-    set(SECTION_SETTINGS, key, Some(if value { "1" } else { "0" }));
+    if key == CRT_TEST_PATTERN {
+        TEST_PATTERN.set(value);
+    } else {
+        set(SECTION_SETTINGS, key, Some(if value { "1" } else { "0" }));
+    }
 }
 
 pub fn f64_setting(key: &str, default: f64) -> f64 {
@@ -233,19 +251,39 @@ fn f32_setting(key: &str, default: f32) -> f32 {
     f64_setting(key, default as f64) as f32
 }
 
-/// The picture settings, the Mac's defaults where Juku.ini has none.
+/// A whole number setting; `default` if it is not one.
+pub fn u32_setting(key: &str, default: u32) -> u32 {
+    get(SECTION_SETTINGS, key).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+pub fn set_u32_setting(key: &str, value: u32) {
+    set(SECTION_SETTINGS, key, Some(&value.to_string()));
+}
+
+/// The picture settings. Those a CRT profile holds default to the bundled
+/// Default profile's (profiles.rs), as the Mac's do.
 pub fn crt_settings() -> CrtSettings {
-    let d = CrtSettings::default();
+    let d = profiles::defaults();
+    let number = |key| f64_setting(key, profiles::number(&d, key)) as f32;
 
     CrtSettings {
-        crt_effects: bool_setting(CRT_EFFECTS, d.crt_effects),
-        curvature: f32_setting(CRT_CURVATURE, d.curvature),
-        scanlines: f32_setting(CRT_SCANLINES, d.scanlines),
-        glow: f32_setting(CRT_GLOW, d.glow),
-        background: f32_setting(CRT_BACKGROUND, d.background),
-        frame: f32_setting(CRT_FRAME, d.frame),
-        bezel3d: bool_setting(CRT_BEZEL_3D, d.bezel3d),
-        brightness: f32_setting(CRT_BRIGHTNESS, d.brightness),
+        crt_effects: bool_setting(CRT_EFFECTS, true),
+        brightness: number(CRT_BRIGHTNESS),
+        contrast: number(CRT_CONTRAST),
+        scanlines: number(CRT_SCANLINES),
+        glow: number(CRT_GLOW),
+        pincushion: number(CRT_PINCUSHION),
+        h_position: number(CRT_H_POSITION),
+        v_position: number(CRT_V_POSITION),
+        h_size: number(CRT_H_SIZE),
+        v_size: number(CRT_V_SIZE),
+        h_linearity: number(CRT_H_LINEARITY),
+        v_linearity: number(CRT_V_LINEARITY),
+        material: u32_setting(CRT_MATERIAL, d.material),
+        environment: u32_setting(CRT_ENVIRONMENT, d.environment),
+        room: number(CRT_ROOM),
+        glass_reflections: bool_setting(CRT_GLASS_REFLECTIONS, d.glass_reflections),
+        zoom: u32_setting(CRT_ZOOM, d.zoom).min(ZOOM_LEVELS - 1),
     }
 }
 

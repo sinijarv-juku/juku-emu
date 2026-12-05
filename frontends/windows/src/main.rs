@@ -27,6 +27,7 @@ mod file_types;
 mod keyboard_picture;
 mod keyboard_window;
 mod keymap;
+mod profiles;
 mod recent_disks;
 mod renderer;
 mod roms;
@@ -53,7 +54,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_ERROR_ICON, TDCBF_OK_BUTTON, TaskDialog, TaskDialogIndirect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_LMENU, VK_OEM_COMMA, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SetFocus, ToUnicodeEx, VK_ADD, VK_LMENU, VK_OEM_COMMA,
+    VK_SHIFT, VK_SUBTRACT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -131,20 +135,30 @@ const ID_NEW_DISK: u16 = 234; // + drive
 const ID_DISK_STATUS: u16 = 236; // + drive
 const ID_CRT_EFFECTS: u16 = 240;
 const ID_FULL_SCREEN: u16 = 241;
+const ID_ZOOM_IN: u16 = 242;
+const ID_ZOOM_OUT: u16 = 243;
+const ID_REAL_SIZE: u16 = 244;
+const ID_SAVE_PROFILE: u16 = 245;
+const ID_SAVE_PROFILE_AS: u16 = 246;
+const ID_SHOW_PROFILES: u16 = 247;
 const ID_SIZE: u16 = 250; // + half steps: 252 is 1×, 256 is 3×
 const ID_CAPTURE_MOUSE: u16 = 270;
 const ID_KEYBOARD: u16 = 271;
 const ID_RECENT: u16 = 300; // + RECENT_IDS × drive + the image's place in the list
 const RECENT_IDS: u16 = 100;
+const ID_PROFILE: u16 = 600; // + the profile's place in the CRT Profile menu
+const PROFILE_IDS: u16 = 100;
 
 /// The Left Alt shortcuts (§11.3): a key's virtual-key code and Shift.
-const SHORTCUTS: [(u16, bool, u16); 17] = [
+/// Zoom In and Out are the keys that type + and − (`zoom_shortcut`).
+const SHORTCUTS: [(u16, bool, u16); 18] = [
     (b'O' as u16, false, ID_OPEN_SNAPSHOT),
     (b'S' as u16, true, ID_SAVE_SNAPSHOT),
     (b'S' as u16, false, ID_QUICK_SAVE),
     (b'L' as u16, false, ID_QUICK_LOAD),
     (VK_OEM_COMMA.0, false, ID_SETTINGS),
     (b'E' as u16, false, ID_CRT_EFFECTS),
+    (b'0' as u16, false, ID_REAL_SIZE),
     (0x0D, false, ID_FULL_SCREEN), // Enter
     (b'M' as u16, false, ID_CAPTURE_MOUSE),
     (b'K' as u16, false, ID_KEYBOARD),
@@ -168,6 +182,9 @@ thread_local! {
     static RECENT_IMAGES: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     static SYSTEM_ROM_MENU: Cell<isize> = const { Cell::new(0) };
     static EXPANSION_ROM_MENU: Cell<isize> = const { Cell::new(0) };
+    // View → CRT Profile, and the profiles it stands for, by name.
+    static PROFILE_MENU: Cell<isize> = const { Cell::new(0) };
+    static PROFILE_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     // The menus of the menu bar in a popup menu, for full screen.
     static MENU_POPUP: Cell<isize> = const { Cell::new(0) };
     // The underlined letters of the menu bar's titles, lowercase.
@@ -176,7 +193,47 @@ thread_local! {
 
 /// The command for Left Alt with the key `vk`, Shift held or not.
 pub fn shortcut(vk: u16, shift: bool) -> Option<u16> {
-    SHORTCUTS.iter().find(|&&(key, s, _)| key == vk && s == shift).map(|&(_, _, id)| id)
+    SHORTCUTS.iter().find(|&&(key, s, _)| key == vk && s == shift).map(|&(_, _, id)| id).or_else(|| zoom_shortcut(vk, shift))
+}
+
+/// Zoom In for the key that types +, Zoom Out for the one that types −,
+/// wherever the keyboard layout puts them (the Estonian layout's + is US
+/// English's −), and the number pad's. The key of = zooms in too when +
+/// is its shifted character, as on US English.
+fn zoom_shortcut(vk: u16, shift: bool) -> Option<u16> {
+    if vk == VK_ADD.0 {
+        return Some(ID_ZOOM_IN);
+    }
+
+    if vk == VK_SUBTRACT.0 {
+        return Some(ID_ZOOM_OUT);
+    }
+
+    match (key_character(vk, shift)?, shift) {
+        ('+', _) => Some(ID_ZOOM_IN),
+        ('=', false) if key_character(vk, true) == Some('+') => Some(ID_ZOOM_IN),
+        ('-', _) => Some(ID_ZOOM_OUT),
+        _ => None,
+    }
+}
+
+/// The character the key `vk` types in the thread's keyboard layout, with
+/// Shift or without, and no other modifier. The keyboard state, a dead
+/// key's too, is left as it is.
+fn key_character(vk: u16, shift: bool) -> Option<char> {
+    let layout = unsafe { GetKeyboardLayout(0) };
+    let scan = unsafe { MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(layout)) };
+    let mut state = [0u8; 256];
+
+    if shift {
+        state[VK_SHIFT.0 as usize] = 0x80;
+    }
+
+    let mut chars = [0u16; 4];
+    // Flag 4: leaves the keyboard state unchanged.
+    let n = unsafe { ToUnicodeEx(vk as u32, scan, &state, &mut chars, 4, Some(layout)) };
+
+    (n == 1).then(|| char::from_u32(chars[0] as u32)).flatten()
 }
 
 /// True if `c` is the underlined letter of a menu on the menu bar, which
@@ -275,6 +332,12 @@ fn create_menu_bar() -> Result<HMENU> {
 
     let view = add_submenu(bar, "View")?;
     add_item(view, ID_CRT_EFFECTS, "CRT Effects", "Alt+E")?;
+    // CRT Profile: its items are made each time it opens.
+    PROFILE_MENU.set(add_submenu(view, "CRT Profile")?.0 as isize);
+    // Zoom In and Out step through the Zoom setting.
+    add_item(view, ID_ZOOM_IN, "Zoom In", "Alt++")?;
+    add_item(view, ID_ZOOM_OUT, "Zoom Out", "Alt+-")?;
+    add_item(view, ID_REAL_SIZE, "Real Size", "Alt+0")?;
     add_separator(view)?;
 
     // 1.5× in English, 1,5× in Estonian: the decimal mark of the user's
@@ -408,6 +471,49 @@ fn set_disk_status(submenu: HMENU, drive: usize, status: Option<String>) {
     }
 }
 
+/// View → CRT Profile, built as it opens: the bundled profiles, the user's,
+/// read afresh, and the commands. The current profile is checked, with a
+/// dot when the settings differ from it (the Mac's mixed state). Profiles
+/// are chosen and saved only with CRT Effects on; the folder can always be
+/// shown.
+fn fill_profile_menu(menu: HMENU) {
+    clear_menu(menu);
+    let crt = settings::crt_settings().crt_effects;
+    let (current, user) = profiles::current();
+    let mut names = Vec::new();
+    let enabled = |on: bool| if on { MF_ENABLED } else { MF_GRAYED };
+
+    for (group, list) in [profiles::bundled(), user.as_slice()].into_iter().enumerate() {
+        if group == 1 && !list.is_empty() {
+            let _ = add_separator(menu);
+        }
+
+        for profile in list.iter().take((PROFILE_IDS as usize).saturating_sub(names.len())) {
+            let id = ID_PROFILE + names.len() as u16;
+            let title = HSTRING::from(menu_text(&profile.title()));
+            let _ = unsafe { AppendMenuW(menu, MF_STRING | enabled(crt), id as usize, &title) };
+
+            if current.as_ref().is_some_and(|c| c.name == profile.name) {
+                if profiles::modified(profile) {
+                    // A dot, as the radio items have, for "modified".
+                    let _ = unsafe { CheckMenuRadioItem(menu, id as u32, id as u32, id as u32, MF_BYCOMMAND.0) };
+                } else {
+                    unsafe { CheckMenuItem(menu, id as u32, (MF_BYCOMMAND | MF_CHECKED).0) };
+                }
+            }
+
+            names.push(profile.name.clone());
+        }
+    }
+
+    let _ = add_separator(menu);
+    let can_save = crt && profiles::can_save();
+    let _ = unsafe { AppendMenuW(menu, MF_STRING | enabled(can_save), ID_SAVE_PROFILE as usize, &HSTRING::from(menu_title("Save Profile"))) };
+    let _ = unsafe { AppendMenuW(menu, MF_STRING | enabled(crt), ID_SAVE_PROFILE_AS as usize, &HSTRING::from(menu_title("Save Profile As…"))) };
+    let _ = add_item(menu, ID_SHOW_PROFILES, "Show Profiles in Explorer", "");
+    PROFILE_NAMES.set(names);
+}
+
 /// Disks → A: or B: → Recent Images, built as it opens: an item per image
 /// that can still be found, which inserts it in that drive, and Clear Menu.
 fn fill_recent_menu(menu: HMENU, drive: usize) {
@@ -447,6 +553,11 @@ pub fn update_menu(menu: HMENU) {
         }
     }
 
+    if menu.0 as isize == PROFILE_MENU.get() {
+        fill_profile_menu(menu);
+        return;
+    }
+
     if menu.0 as isize == SYSTEM_ROM_MENU.get() {
         if let Some(installed) = emu_window::with_emu(|emu| emu.roms().system().to_string()) {
             fill_system_rom_menu(menu, &installed);
@@ -470,9 +581,9 @@ pub fn update_menu(menu: HMENU) {
     }) else {
         return;
     };
-    let Some((crt, full_screen, current, fits)) = emu_window::with_emu(|emu| {
+    let Some((crt, full_screen, current, fits, real_size, can_show_real_size)) = emu_window::with_emu(|emu| {
         let fits = [2, 3, 4, 5, 6].map(|h| emu.size_fits(h));
-        (emu.crt_effects(), emu.full_screen(), emu.window_halves(), fits)
+        (emu.crt_effects(), emu.full_screen(), emu.window_halves(), fits, emu.real_size(), emu.can_show_real_size())
     }) else {
         return;
     };
@@ -502,6 +613,15 @@ pub fn update_menu(menu: HMENU) {
     }
 
     check(ID_CRT_EFFECTS, crt);
+
+    // Zoom frames the CRT picture; with CRT Effects off it does nothing.
+    // Real Size is of the CRT picture's monitor, on a screen whose size is
+    // known.
+    let zoom = settings::crt_settings().zoom;
+    enable(ID_ZOOM_IN, crt && zoom > 0);
+    enable(ID_ZOOM_OUT, crt && zoom < renderer::ZOOM_LEVELS - 1);
+    check(ID_REAL_SIZE, real_size);
+    enable(ID_REAL_SIZE, crt && can_show_real_size);
 
     // Checked when the tube is at that size. None in full screen, and none
     // that would not fit on the screen.
@@ -722,6 +842,46 @@ pub fn command(hwnd: HWND, id: u16) {
         }
         ID_FULL_SCREEN => {
             emu_window::with_emu(|emu| emu.toggle_full_screen());
+        }
+        // Zoom In shows less of the monitor round the tube, Zoom Out more.
+        // Both leave Real Size, for the Zoom setting's view.
+        ID_ZOOM_IN | ID_ZOOM_OUT => {
+            let crt = settings::crt_settings();
+
+            if crt.crt_effects {
+                let zoom = if id == ID_ZOOM_IN { crt.zoom.saturating_sub(1) } else { (crt.zoom + 1).min(renderer::ZOOM_LEVELS - 1) };
+                emu_window::with_emu(|emu| emu.set_real_size(false));
+                settings::set_u32_setting(settings::CRT_ZOOM, zoom);
+                settings_changed(hwnd);
+            }
+        }
+        ID_REAL_SIZE => {
+            if settings::crt_settings().crt_effects {
+                emu_window::with_emu(|emu| {
+                    if emu.real_size() || emu.can_show_real_size() {
+                        emu.toggle_real_size();
+                    }
+                });
+            }
+        }
+        ID_SAVE_PROFILE => {
+            profiles::save_current(hwnd);
+            settings_changed(hwnd);
+        }
+        ID_SAVE_PROFILE_AS => {
+            profiles::save_as(hwnd);
+            settings_changed(hwnd);
+        }
+        ID_SHOW_PROFILES => profiles::show_folder(),
+        _ if (ID_PROFILE..ID_PROFILE + PROFILE_IDS).contains(&id) => {
+            let name = PROFILE_NAMES.with_borrow(|names| names.get((id - ID_PROFILE) as usize).cloned());
+            let (current, user) = profiles::current();
+            let all = profiles::bundled().iter().chain(user.iter()).chain(current.iter());
+
+            if let Some(profile) = all.into_iter().find(|p| Some(&p.name) == name.as_ref()) {
+                profiles::apply(profile);
+                settings_changed(hwnd);
+            }
         }
         _ if (ID_SIZE + emu_window::MIN_WINDOW_HALVES as u16..=ID_SIZE + emu_window::MAX_WINDOW_HALVES as u16).contains(&id) => {
             emu_window::with_emu(|emu| emu.set_window_halves((id - ID_SIZE) as u32));

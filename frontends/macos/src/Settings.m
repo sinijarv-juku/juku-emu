@@ -3,13 +3,23 @@
 #import <Foundation/Foundation.h>
 
 static NSString *const kSettingCRTEffects = @"CRTEffects";
-static NSString *const kSettingCurvature = @"CRTCurvature";
+static NSString *const kSettingPincushion = @"CRTPincushion";            // the picture's bow, 0–2: in … straight (1) … out, as measured (CRTShared.h, kPictureBow)
 static NSString *const kSettingScanlines = @"CRTScanlines";
 static NSString *const kSettingGlow = @"CRTGlow";
-static NSString *const kSettingBackground = @"CRTBackground";             // unlit face level, 0–1
-static NSString *const kSettingFrame = @"CRTFrame";                       // monitor frame level, 0–1
-static NSString *const kSettingBezel3D = @"CRTBezel3D";                   // the frame's inner wall in perspective
-static NSString *const kSettingBrightness = @"CRTBrightness";
+static NSString *const kSettingMaterial = @"CRTMaterial";                 // the monitor's plastic: kMaterialSatin, kMaterialGlossy or kMaterialMatte (CRTShared.h)
+static NSString *const kSettingRoom = @"CRTRoom";                         // the room light, 0–1
+static NSString *const kSettingEnvironment = @"CRTEnvironment";           // the room round the monitor: 0 at home, 1 at school, 2 at home at night (CRTShared.h)
+static NSString *const kSettingGlassReflections = @"CRTGlassReflections"; // the glass mirrors the room in front of the monitor
+static NSString *const kSettingProfile = @"CRTProfile";                   // the CRT profile last chosen or saved, by name (Profiles.m)
+static NSString *const kSettingZoom = @"CRTZoom";                         // how much of the monitor shows: 0 the glass alone … 4 all of it (CRTShared.h)
+static NSString *const kSettingBrightness = @"CRTBlackLevel";            // the beam's black level, 0–1: 0.5 is cutoff
+static NSString *const kSettingContrast = @"CRTContrast";                 // the picture's gain, 0.5–1.5
+static NSString *const kSettingHPosition = @"CRTHPosition";               // the raster's place and size, 0–2: left … centered (1) … right (CRTShared.h, kPositionRange)
+static NSString *const kSettingVPosition = @"CRTVPosition";               // down … centered (1) … up
+static NSString *const kSettingHSize = @"CRTHSize";                       // narrower … nominal (1) … wider (kSizeRange)
+static NSString *const kSettingVSize = @"CRTVSize";                       // shorter … nominal (1) … taller
+static NSString *const kSettingHLinearity = @"CRTHLinearity";             // edges magnified … even (1) … middle magnified (CRTShared.h, kLinearityRange)
+static NSString *const kSettingVLinearity = @"CRTVLinearity";             // the same down
 static NSString *const kSettingMouseSensitivity = @"MouseSensitivity";   // Juku counts per point
 static NSString *const kSettingKeyClick = @"KeyClick";                   // RomBios key click on/off
 static NSString *const kSettingDriveSounds = @"DriveSounds";             // floppy drive sounds on/off
@@ -31,12 +41,6 @@ static NSString *const kSettingLanguages = @"AppleLanguages";            // macO
 
 static NSString *const kDefaultSystemRom = @"ekta37";
 
-// The CRT sliders, which Restore CRT Defaults resets.
-static NSArray<NSString *> *crtSettingKeys(void)
-{
-    return @[kSettingCurvature, kSettingScanlines, kSettingGlow, kSettingBackground, kSettingFrame, kSettingBrightness];
-}
-
 // User preferences in NSUserDefaults. Read on every frame; the values are
 // cached by NSUserDefaults, so this is cheap.
 @interface Settings: NSObject
@@ -51,13 +55,9 @@ static NSArray<NSString *> *crtSettingKeys(void)
 {
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         kSettingCRTEffects: @YES,
-        kSettingCurvature: @0.022,
-        kSettingScanlines: @0.68,
-        kSettingGlow: @0.085,
-        kSettingBackground: @0.175,
-        kSettingFrame: @0.1,
-        kSettingBezel3D: @YES,
-        kSettingBrightness: @0.91,
+        // The settings a CRT profile holds, Zoom among them, take their
+        // defaults from the bundled Default profile (Profiles.m,
+        // registerDefaultProfile).
         kSettingMouseSensitivity: @0.5,
         kSettingKeyClick: @YES,
         kSettingDriveSounds: @YES,
@@ -96,6 +96,23 @@ static double settingDouble(NSString *key)
 static void setSetting(NSString *key, id value)
 {
     [[NSUserDefaults standardUserDefaults] setObject:value forKey:key];
+}
+
+// Show Test Pattern (spec §7.3a): the test pattern in place of the Juku's
+// picture. It hides the picture, so it is not a setting kept in the
+// defaults: it lasts until it is turned off or the app quits.
+static NSNotificationName const kTestPatternDidChangeNotification = @"JukuTestPatternDidChange";
+static BOOL gTestPatternShown;
+
+static BOOL testPatternShown(void)
+{
+    return gTestPatternShown;
+}
+
+static void setTestPatternShown(BOOL shown)
+{
+    gTestPatternShown = shown;
+    [[NSNotificationCenter defaultCenter] postNotificationName:kTestPatternDidChangeNotification object:nil];
 }
 
 // The UI language chosen for this app ("en", "et"), or nil to follow the

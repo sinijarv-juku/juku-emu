@@ -23,6 +23,7 @@ Sources:
 - **[BJ]** read from the Baltijets technical documentation for the E5104 (1988–90), found in the former factory in Narva and scanned by the Estonian computer museum in 2024 (`Books/Juku_E5401_Technical_docs/`). It holds the terminal's technical conditions with their acceptance tests (ТУ88 ЭССР 001-89), system-level drawings, parts and spare-parts lists, adjustment instructions and EPROM/PROM programming drawings, but no circuit diagram of the CPU module and no signal or timing checks for the video. One programming table is printed in full: ДГШ5.106.106 Д1, a hex dump of a 2 KB EPROM, which is the first 2 KB of JBASIC 1.1 (§3.2).
 - **[FLX]** read from Greaseweazle flux dumps (SuperCard Pro `.scp`, three revolutions a track) of three EKDOS disks from a private collection, `M2.scp`, `M5.scp` and `M6.scp`, decoded with `tools/scpdisk.py`, and from the formatters on the disks: FORMAT.COM 3.4, FMT.COM and FDMAINT.COM. M5 and M6 read without an error, all 1600 sectors on each revolution; M2 is worn, and its readable tracks agree.
 - **[KPH]** read from two photographs of E5101 consoles, taken from above (`Pictures/`): the keycaps, their legends and colors, and the badge.
+- The monitor's sources ([MSP], [TUBE], [VT240] and the photos) are listed in `Juku_display_description.md`.
 - **[INF]** inferred. Treat these as working assumptions.
 
 *Paths to source material (`Schematics/`, `Roms/`, `Software/`) refer to a private archive of Juku documents, ROMs and disks, outside this repository; much of it is public through the juku3000 project (https://github.com/infoaed/juku3000). The same ROM image is in `resources/roms/ekta37.bin`, with RomBios 3.43 #0031 (`ekta31.bin`) and JMON 3.3 (`jmon33.bin`). The disk images are not part of the repository.*
@@ -425,15 +426,7 @@ For 384×200 the counts would give 48 bytes and about 200 lines.
 VER RTR is inverted (D35, open collector, pulled up by R60) and drives **8259 IR5**. It fires at the start of vertical blanking, every 20.03 ms. The manual calls this the "real-time clock, 20 ms". [SCH][MAN]
 
 ### 7.4 The monitor
-The Электроника МС6105 is a black-and-white monitor with a near-black bezel. What follows comes from photos and video frames of working and switched-off machines, and from memory. [INF]
-- **Phosphor:** white, slightly bluish. Video recordings often show it as cyan; that comes from the camera's white balance, not the tube.
-- **Unlit face:** not black. Room light comes back off the gray screen. Video frames put it at 5–13% of full white in a lit room, but the camera brightened them; a few percent looks right. It is the same inside and outside the picture, so it is reflected light, not the beam's black level. Switched off in daylight, the face is a neutral gray with a slight green cast. It darkens to about 60% toward the bezel, in the bezel's shadow.
-- **Bezel:** near-black matte plastic, a little lit by the room. Its front stands about 1 cm in front of the edge of the glass. The inner wall leans out from the glass and rounds over into the front with no sharp edge, so a viewer in front of the screen sees it as a band around the glass, about a twentieth of the screen height wide. The wall is lit by the glow of the screen face: dimly by the unlit face, and more where lit picture lies near the edge. Being matte, it only brightens, with no mirror image.
-- **Beam bloom:** slight. Solid white areas show no gaps between lines; dithered areas show rows of dots. Overexposed video makes white look bold and dark letters in reverse video thin; a photo of a similar monitor taken at a normal exposure shows one-pixel dark strokes on white staying dark and crisp.
-- **White:** video of a working Juku clips it; in photos of similar monitors at a normal exposure it is a slightly bluish white, well short of clipping.
-- **Picture size:** the 320-pixel line fills about 78% of the glass width.
-
----
+The display, the Электроника МС6105 monitor and its tube, with everything known about how the picture looks, is described in `Juku_display_description.md` ("DD"): the monitor's documented data and input signal, the tube's passport, and what photos show of the picture, the glass and the case.
 
 ### 7.5 Changing the timing while the picture is drawn [SCH][INF]
 The CPU can write the video timers at any time, and the 2 MHz CPU clock comes from the same crystal as the video: a line is exactly 128 CPU cycles. This section works out, from §7.1–7.2 and the 8253's documented behavior, what software can do mid-frame. None of it has been tried on a real machine.

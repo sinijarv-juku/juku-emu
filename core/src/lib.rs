@@ -7,7 +7,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod audio;
+pub mod badge;
 pub mod cpu;
+pub mod crt;
 pub mod debug;
 pub mod dev;
 pub mod drive_sound;

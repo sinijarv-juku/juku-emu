@@ -318,6 +318,12 @@ pub fn gray_text_color() -> COLORREF {
     if dark() { GRAY_TEXT } else { COLORREF(unsafe { GetSysColor(COLOR_GRAYTEXT) }) }
 }
 
+/// The line between a form's sections: Windows 11's divider, a little
+/// darker than the page in light mode and lighter in dark mode.
+pub fn separator_color() -> COLORREF {
+    if dark() { EDGE } else { rgb(217, 217, 217) }
+}
+
 /// A brush of `color`, kept for the life of the app.
 pub fn brush(color: COLORREF) -> HBRUSH {
     BRUSHES.with_borrow_mut(|brushes| {

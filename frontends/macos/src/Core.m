@@ -7,6 +7,8 @@
 #import <stddef.h>
 #import <stdint.h>
 
+#import "../../shared/CRTShared.h"
+
 typedef struct JukuMachine JukuMachine;
 typedef struct JukuAudio JukuAudio;      // audio ring, shared with the audio thread
 
@@ -101,10 +103,81 @@ enum {
     JukuDrawRadial = 0x12, JukuDrawStroke = 0x13, JukuDrawLabel = 0x20,
 };
 
+extern void             juku_badge_size(size_t *width, size_t *height);
+extern size_t           juku_badge_mask(uint8_t *out, size_t capacity);
 extern void             juku_keyboard_size(float *width, float *height);
 extern size_t           juku_keyboard_picture(const bool *down, const bool *labeled, int32_t hover, uint8_t *out, size_t capacity);
 extern size_t           juku_keycap_picture(size_t index, uint8_t *out, size_t capacity, float *width, float *height);
 extern int32_t          juku_keycap_at(float x, float y);   // −1 for none
+
+// The CRT display's host side (core/src/crt.rs): the uniforms of a draw, the
+// Zoom setting's margins, the View menu's window sizes, and CRT profiles'
+// files (core/src/crt/profile.rs). CRTUniforms is CRTShared.h's, which the
+// core holds as crt::CrtUniforms: the same fields at the same offsets, in
+// 176 bytes.
+_Static_assert(offsetof(CRTUniforms, raster) == 80, "CRTUniforms is laid out as crt::CrtUniforms");
+_Static_assert(offsetof(CRTUniforms, vLinearity) == 132, "CRTUniforms is laid out as crt::CrtUniforms");
+_Static_assert(offsetof(CRTUniforms, material) == 172, "CRTUniforms is laid out as crt::CrtUniforms");
+
+// The room left around the tube, in the screen's units, the glass's apparent
+// half-height: at each side, above and below. Negative margins crop the
+// tube. With `glassOnly` the glass is drawn alone, on black.
+typedef struct {
+    float side;
+    float top;
+    float bottom;
+    bool  glassOnly;
+} TubeMargins;
+
+// The picture settings the uniforms come from.
+typedef struct {
+    bool     crtEffects;
+    float    brightness;
+    float    contrast;
+    float    scanlines;
+    float    glow;
+    float    pincushion;
+    float    hPosition;
+    float    vPosition;
+    float    hSize;
+    float    vSize;
+    float    hLinearity;
+    float    vLinearity;
+    uint32_t material;
+    uint32_t environment;
+    float    room;
+    bool     glassReflections;
+    uint32_t zoom;
+} JukuCrtSettings;
+
+// A CRT profile's settings: its numbers are Brightness, Contrast,
+// H-Position, V-Position, H-Size, V-Size, H-Linearity, V-Linearity,
+// Pincushion, Scanlines, Glow and Room Light, in that order.
+enum { JukuProfileNumbers = 12 };
+
+typedef struct {
+    double   numbers[JukuProfileNumbers];
+    uint32_t zoom;
+    uint32_t material;
+    uint32_t environment;
+    bool     glassReflections;
+} JukuProfileValues;
+
+extern TubeMargins      juku_crt_margins(uint32_t zoom, bool crt_effects);   // none with CRT Effects off
+extern void             juku_crt_content_size(uint32_t halves, TubeMargins margins, double *width, double *height);   // points
+// The View menu's size, in half steps, that a view of width × height pixels,
+// `scale` to a point, draws the tube at; 0 if it is at none.
+extern uint32_t         juku_crt_halves(float width, float height, TubeMargins margins, float scale);
+// `real_size`: Real Size's pixels to a millimeter, or 0.
+extern void             juku_crt_uniforms(const JukuCrtSettings *settings, float width, float height, double elapsed,
+                                          float real_size, bool thumbnail, CRTUniforms *out);
+extern bool             juku_crt_scene_changed(const CRTUniforms *a, const CRTUniforms *b);
+extern void             juku_crt_test_pattern(JukuFrame *frame);   // keeps its seq and active area
+// Fallback NULL: the Default profile's own values. False for no known key.
+extern bool             juku_crt_profile_read(const uint8_t *text, size_t len, const JukuProfileValues *fallback, JukuProfileValues *out);
+extern size_t           juku_crt_profile_write(const JukuProfileValues *values, uint8_t *out, size_t capacity);   // as the pictures
+extern bool             juku_crt_profile_differs(const JukuProfileValues *a, const JukuProfileValues *b);
+
 extern bool             juku_set_key_click(JukuMachine *m, bool on);   // patches the ROM; false if unknown ROM
 extern void             juku_set_t32_fast_clock(JukuMachine *m, bool on);   // T3.2 at 1.23 MHz, not once a frame
 extern void             juku_set_drive_sounds(JukuMachine *m, bool on);   // motor, stepping, disks in and out

@@ -37,7 +37,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-use crate::renderer::CrtSettings;
+use crate::profiles;
+use crate::renderer::{MATERIAL_GLOSSY, MATERIAL_MATTE, MATERIAL_SATIN, ROOM_HOME, ROOM_NIGHT, ROOM_SCHOOL};
 use crate::roms::{self, SYSTEM_ROMS};
 use crate::settings::{self, *};
 use crate::strings::localized;
@@ -64,17 +65,25 @@ const SLIDER_STEPS: i32 = 1000;
 /// What a row of the form holds.
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
-    /// A setting on or off, with its default.
+    /// A setting on or off, with its default; a CRT setting's is the Default
+    /// profile's (`default_check`).
     Check(&'static str, &'static str, bool),
     /// A setting from `min` to `max`.
     Slider(&'static str, f64, f64),
-    RestoreCrt,
+    /// A setting that is one of a list's values, each with its title.
+    Choice(&'static str, &'static [(&'static str, u32)]),
+    /// The CRT profile (profiles.rs), and the buttons under it: Save, with
+    /// Save As… and Show in Explorer beside it (`profile_buttons`).
+    Profile,
+    ProfileButtons,
     SystemRom,
     ExpansionRom,
     Language,
     /// Light, dark or as Windows is set (Windows only).
     Appearance,
     Note(&'static str),
+    /// A line across the form between sections (the Display pane's).
+    Separator,
     /// Register File Types (Windows only), and the note that says whether
     /// they open in this copy of Juku.
     RegisterFiles,
@@ -103,12 +112,25 @@ const DISPLAY: usize = 1;
 const SOUND: usize = 2;
 const MACHINE: usize = 3;
 
+// Zoom's levels in order (juku::crt::ZOOM_MARGINS); the plastics and the
+// rooms in the Mac's order, which is not their values'.
+const ZOOM_CHOICES: [(&str, u32); 5] = [("Tube Only", 0), ("Screen", 1), ("Screen and Bezel", 2), ("Screen and Badge", 3), ("Whole Monitor", 4)];
+const MATERIAL_CHOICES: [(&str, u32); 3] = [("Satin Black", MATERIAL_SATIN), ("Glossy Brown", MATERIAL_GLOSSY), ("Matte Light Gray", MATERIAL_MATTE)];
+const ROOM_CHOICES: [(&str, u32); 3] = [("At Home", ROOM_HOME), ("At Home at Night", ROOM_NIGHT), ("At School", ROOM_SCHOOL)];
+
+/// The CRT settings that apply only with CRT Effects on: the profile and
+/// what frames the picture, as on the Mac. The sliders stay on.
+fn needs_crt(control: Control) -> bool {
+    matches!(control, Control::Profile | Control::Choice(..) | Control::Check(CRT_GLASS_REFLECTIONS, ..))
+}
+
 const KEY_CLICK_NOTE: &str = "This ROM's key click cannot be changed.";
 const SPREAD_NOTE: &str = "The two drives sat side by side in the disk unit under the monitor, A: on the left. The default places them as heard from in front of the monitor.";
 
 // The rows of SettingsWindow.m's panes, in its order, with Windows' own at
-// the end of General.
-const ROWS: [Row; 30] = [
+// the end of General. The Display pane's paired sliders are a row each, the
+// second beside the first (`place`).
+const ROWS: [Row; 44] = [
     Row { pane: GENERAL, label: Some("Mouse Speed:"), control: Control::Slider(MOUSE_SENSITIVITY, 0.1, 2.0), extra: 0 },
     Row { pane: GENERAL, label: Some("Language:"), control: Control::Language, extra: 12 },
     Row { pane: GENERAL, label: None, control: Control::Note("Takes effect the next time Juku opens."), extra: -4 },
@@ -116,14 +138,32 @@ const ROWS: [Row; 30] = [
     Row { pane: GENERAL, label: Some("Files:"), control: Control::RegisterFiles, extra: 12 },
     Row { pane: GENERAL, label: None, control: Control::FilesNote, extra: -4 },
     Row { pane: DISPLAY, label: None, control: Control::Check(CRT_EFFECTS, "CRT Effects", true), extra: 0 },
-    Row { pane: DISPLAY, label: Some("Curvature:"), control: Control::Slider(CRT_CURVATURE, 0.0, 0.12), extra: 0 },
-    Row { pane: DISPLAY, label: Some("Scanlines:"), control: Control::Slider(CRT_SCANLINES, 0.0, 1.0), extra: 0 },
+    // The profile; the monitor's controls, its knobs and its geometry; the
+    // CRT's emulation, the tube's look; and the monitor and the room round
+    // it: all a profile holds but CRT Effects, its sections parted by lines,
+    // as on the Mac.
+    Row { pane: DISPLAY, label: Some("Profile:"), control: Control::Profile, extra: 12 },
+    Row { pane: DISPLAY, label: None, control: Control::ProfileButtons, extra: 0 },
+    Row { pane: DISPLAY, label: None, control: Control::Separator, extra: 4 },
+    Row { pane: DISPLAY, label: Some("Brightness:"), control: Control::Slider(CRT_BRIGHTNESS, 0.0, 1.0), extra: 4 },
+    Row { pane: DISPLAY, label: Some("Contrast:"), control: Control::Slider(CRT_CONTRAST, 0.5, 1.5), extra: 0 },
+    Row { pane: DISPLAY, label: Some("H-Position:"), control: Control::Slider(CRT_H_POSITION, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("V-Position:"), control: Control::Slider(CRT_V_POSITION, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("H-Size:"), control: Control::Slider(CRT_H_SIZE, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("V-Size:"), control: Control::Slider(CRT_V_SIZE, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("H-Linearity:"), control: Control::Slider(CRT_H_LINEARITY, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("V-Linearity:"), control: Control::Slider(CRT_V_LINEARITY, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: Some("Pincushion:"), control: Control::Slider(CRT_PINCUSHION, 0.0, 2.0), extra: 0 },
+    Row { pane: DISPLAY, label: None, control: Control::Check(CRT_TEST_PATTERN, "Show Test Pattern", false), extra: 0 },
+    Row { pane: DISPLAY, label: None, control: Control::Separator, extra: 4 },
+    Row { pane: DISPLAY, label: Some("Scanlines:"), control: Control::Slider(CRT_SCANLINES, 0.0, 1.0), extra: 4 },
     Row { pane: DISPLAY, label: Some("Glow:"), control: Control::Slider(CRT_GLOW, 0.0, 0.4), extra: 0 },
-    Row { pane: DISPLAY, label: Some("Background:"), control: Control::Slider(CRT_BACKGROUND, 0.0, 1.0), extra: 0 },
-    Row { pane: DISPLAY, label: Some("Frame:"), control: Control::Slider(CRT_FRAME, 0.0, 1.0), extra: 0 },
-    Row { pane: DISPLAY, label: None, control: Control::Check(CRT_BEZEL_3D, "3D Frame", true), extra: 0 },
-    Row { pane: DISPLAY, label: Some("Brightness:"), control: Control::Slider(CRT_BRIGHTNESS, 0.5, 1.5), extra: 0 },
-    Row { pane: DISPLAY, label: None, control: Control::RestoreCrt, extra: 12 },
+    Row { pane: DISPLAY, label: None, control: Control::Separator, extra: 4 },
+    Row { pane: DISPLAY, label: Some("Zoom:"), control: Control::Choice(CRT_ZOOM, &ZOOM_CHOICES), extra: 4 },
+    Row { pane: DISPLAY, label: Some("Material:"), control: Control::Choice(CRT_MATERIAL, &MATERIAL_CHOICES), extra: 0 },
+    Row { pane: DISPLAY, label: Some("Room:"), control: Control::Choice(CRT_ENVIRONMENT, &ROOM_CHOICES), extra: 0 },
+    Row { pane: DISPLAY, label: Some("Room Light:"), control: Control::Slider(CRT_ROOM, 0.0, 1.0), extra: 0 },
+    Row { pane: DISPLAY, label: None, control: Control::Check(CRT_GLASS_REFLECTIONS, "Reflections on the Glass", true), extra: 0 },
     Row { pane: SOUND, label: Some("Keyboard:"), control: Control::Check(KEY_CLICK, "Key Click", true), extra: 0 },
     Row { pane: SOUND, label: None, control: Control::Note(KEY_CLICK_NOTE), extra: -4 },
     Row { pane: SOUND, label: Some("Disk Drives:"), control: Control::Check(DRIVE_SOUNDS, "Drive Sounds", true), extra: 12 },
@@ -149,6 +189,31 @@ fn debugger_note() -> String {
     localized(DEBUGGER_NOTE).replace("%ld", &port)
 }
 
+/// Where a row's control stands in the column: across it, or as one of a
+/// pair of sliders side by side, horizontal and vertical, as on a monitor's
+/// panel (the Display pane's sliders, all as wide). A pair's second row
+/// stands beside the first, its label before it; Pincushion and Room Light
+/// have the first's place alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Across,
+    First,
+    Second,
+}
+
+fn place(control: Control) -> Place {
+    match control {
+        Control::Slider(CRT_BRIGHTNESS | CRT_H_POSITION | CRT_H_SIZE | CRT_H_LINEARITY | CRT_SCANLINES | CRT_PINCUSHION | CRT_ROOM, ..) => Place::First,
+        Control::Slider(CRT_CONTRAST | CRT_V_POSITION | CRT_V_SIZE | CRT_V_LINEARITY | CRT_GLOW, ..) => Place::Second,
+        _ => Place::Across,
+    }
+}
+
+/// A paired slider's width, and the room between a pair's sliders' columns,
+/// in device-independent pixels, as on the Mac.
+const PAIRED_SLIDER_WIDTH: i32 = 130;
+const PAIR_GAP: i32 = 20;
+
 /// The row that holds `control`.
 fn row_of(control: Control) -> usize {
     ROWS.iter().position(|r| r.control == control).unwrap_or(0)
@@ -159,26 +224,47 @@ fn row_of(control: Control) -> usize {
 const FIRST_ID: i32 = 100;
 const FIRST_LABEL_ID: i32 = 200;
 const TAB_ID: i32 = 99;
+const ID_SAVE_PROFILE_AS: i32 = 300;
+const ID_SHOW_PROFILES: i32 = 301;
 
 /// Language codes in the Language list; None is "System Default". The
 /// languages are named in their own language, as Windows and macOS do.
 const LANGUAGES: [(Option<&str>, &str); 3] = [(None, "System Default"), (Some("en"), "English"), (Some("et"), "Eesti")];
 
-/// A setting's default, for the sliders.
+/// A setting's default, for the sliders: the CRT's are the Default
+/// profile's.
 fn default_value(key: &str) -> f64 {
-    let d = CrtSettings::default();
+    let d = profiles::defaults();
 
-    (match key {
-        CRT_CURVATURE => d.curvature,
-        CRT_SCANLINES => d.scanlines,
-        CRT_GLOW => d.glow,
-        CRT_BACKGROUND => d.background,
-        CRT_FRAME => d.frame,
-        CRT_BRIGHTNESS => d.brightness,
+    match key {
+        CRT_BRIGHTNESS | CRT_CONTRAST | CRT_H_POSITION | CRT_V_POSITION | CRT_H_SIZE | CRT_V_SIZE | CRT_H_LINEARITY | CRT_V_LINEARITY
+        | CRT_PINCUSHION | CRT_SCANLINES | CRT_GLOW | CRT_ROOM => profiles::number(&d, key),
         DRIVE_SOUNDS_VOLUME => 1.0,
-        DRIVE_SOUNDS_SPREAD => juku::drive_sound::SPREAD,
-        _ => DEFAULT_MOUSE_SENSITIVITY as f32,
-    }) as f64
+        DRIVE_SOUNDS_SPREAD => juku::drive_sound::SPREAD as f64,
+        _ => DEFAULT_MOUSE_SENSITIVITY,
+    }
+}
+
+/// A checkbox's default: the CRT's are the Default profile's, the others'
+/// `default`.
+fn default_check(key: &str, default: bool) -> bool {
+    let d = profiles::defaults();
+
+    match key {
+        CRT_GLASS_REFLECTIONS => d.glass_reflections,
+        _ => default,
+    }
+}
+
+/// A list setting's default.
+fn default_choice(key: &str) -> u32 {
+    let d = profiles::defaults();
+
+    match key {
+        CRT_MATERIAL => d.material,
+        CRT_ENVIRONMENT => d.environment,
+        _ => d.zoom,
+    }
 }
 
 /// What an item of the System ROM or Expansion ROM list stands for.
@@ -203,6 +289,10 @@ struct SettingsWindow {
     note_font: HFONT,
     system_roms: Vec<RomItem>,
     expansion_roms: Vec<RomItem>,
+    /// The profiles the Profile list stands for, by name; None for Custom.
+    profiles: Vec<Option<String>>,
+    /// Save As… and Show in Explorer, beside Save.
+    profile_buttons: [HWND; 2],
     key_click_available: bool,
 }
 
@@ -430,10 +520,10 @@ fn create(owner: HWND) -> Option<HWND> {
                 send(slider, WM_UPDATEUISTATE, (UISF_HIDEFOCUS << 16 | UIS_SET) as usize, 0);
                 slider
             }
-            Control::RestoreCrt => {
-                create_control(hwnd, w!("BUTTON"), localized("Restore CRT Defaults"), BS_PUSHBUTTON as u32 | WS_TABSTOP.0, id)
+            Control::ProfileButtons => {
+                create_control(hwnd, w!("BUTTON"), localized("Save"), BS_PUSHBUTTON as u32 | WS_TABSTOP.0, id)
             }
-            Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance => {
+            Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..) => {
                 create_control(hwnd, w!("COMBOBOX"), "", CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | WS_TABSTOP.0, id)
             }
             Control::Note(text) => create_control(hwnd, w!("STATIC"), localized(text), SS_LEFT | SS_NOPREFIX, id),
@@ -441,9 +531,15 @@ fn create(owner: HWND) -> Option<HWND> {
                 create_control(hwnd, w!("BUTTON"), localized("Register File Types"), BS_PUSHBUTTON as u32 | WS_TABSTOP.0, id)
             }
             Control::FilesNote | Control::DebuggerNote => create_control(hwnd, w!("STATIC"), "", SS_LEFT | SS_NOPREFIX, id),
+            // An empty static, one pixel tall, filled with the line's
+            // color (WM_CTLCOLORSTATIC).
+            Control::Separator => create_control(hwnd, w!("STATIC"), "", SS_LEFT | SS_NOPREFIX, id),
         };
         controls.push(control);
     }
+
+    let profile_buttons = [("Save As…", ID_SAVE_PROFILE_AS), ("Show in Explorer", ID_SHOW_PROFILES)]
+        .map(|(title, id)| create_control(hwnd, w!("BUTTON"), localized(title), BS_PUSHBUTTON as u32 | WS_TABSTOP.0, id));
 
     // The ROM lists show the file's path as a tooltip, as the Mac's items do.
     let tooltip = unsafe {
@@ -498,6 +594,8 @@ fn create(owner: HWND) -> Option<HWND> {
             note_font,
             system_roms: Vec::new(),
             expansion_roms: Vec::new(),
+            profiles: Vec::new(),
+            profile_buttons,
             key_click_available: true,
         });
     });
@@ -521,11 +619,17 @@ fn apply_theme() {
 
         for (row, spec) in ROWS.iter().enumerate() {
             let kind = match spec.control {
-                Control::Check(..) | Control::RestoreCrt | Control::RegisterFiles => ControlKind::Explorer,
-                Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance => ControlKind::ComboBox,
-                Control::Slider(..) | Control::Note(_) | Control::FilesNote | Control::DebuggerNote => ControlKind::Plain,
+                Control::Check(..) | Control::ProfileButtons | Control::RegisterFiles => ControlKind::Explorer,
+                Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..) => {
+                    ControlKind::ComboBox
+                }
+                Control::Slider(..) | Control::Note(_) | Control::FilesNote | Control::DebuggerNote | Control::Separator => ControlKind::Plain,
             };
             theme::apply_control(w.controls[row], kind);
+        }
+
+        for button in w.profile_buttons {
+            theme::apply_control(button, ControlKind::Explorer);
         }
 
         theme::apply_control(w.tooltip, ControlKind::Explorer);
@@ -595,6 +699,12 @@ fn show_rows(w: &SettingsWindow) {
 
             if let Some(label) = w.labels[row] {
                 let _ = ShowWindow(label, show);
+            }
+
+            if ROWS[row].control == Control::ProfileButtons {
+                for button in w.profile_buttons {
+                    let _ = ShowWindow(button, show);
+                }
             }
         }
     }
@@ -678,6 +788,10 @@ fn set_fonts() {
             }
         }
 
+        for button in w.profile_buttons {
+            send(button, WM_SETFONT, w.font.0 as usize, 1);
+        }
+
         send(w.tab, WM_SETFONT, w.font.0 as usize, 1);
     });
 }
@@ -697,7 +811,13 @@ fn layout(hwnd: HWND, center: bool) {
         let text = |font: HFONT, key: &str| text_size(dc, font, key);
         let (_, text_height) = text(w.font, "Ag");
 
-        let label_width = ROWS.iter().filter_map(|r| r.label).map(|l| text(w.font, localized(l)).0).max().unwrap_or(0);
+        // The labels' widths, those before the controls and those beside a
+        // pair's first slider.
+        let label_widths = |second: bool| {
+            let rows = ROWS.iter().filter(|r| (place(r.control) == Place::Second) == second);
+            rows.filter_map(|r| r.label).map(|l| text(w.font, localized(l)).0).max().unwrap_or(0)
+        };
+        let (label_width, second_label_width) = (label_widths(false), label_widths(true));
         let combo_width = |items: &[String]| items.iter().map(|i| text(w.font, i).0).max().unwrap_or(0) + s(40);
 
         let mut sizes = Vec::new();
@@ -706,9 +826,14 @@ fn layout(hwnd: HWND, center: bool) {
             let control = w.controls[row];
             let size = match spec.control {
                 Control::Check(_, title, _) => (text(w.font, localized(title)).0 + s(24), text_height + s(4)),
+                Control::Slider(..) if place(spec.control) != Place::Across => (s(PAIRED_SLIDER_WIDTH), s(26)),
                 Control::Slider(..) => (s(220), s(26)),
-                Control::RestoreCrt => ((text(w.font, localized("Restore CRT Defaults")).0 + s(24)).max(s(88)), text_height + s(10)),
-                Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance => {
+                // The three buttons, side by side.
+                Control::ProfileButtons => {
+                    let widths = profile_button_widths(&|t| text(w.font, t).0, s);
+                    (widths.iter().sum::<i32>() + 2 * s(BUTTON_GAP), text_height + s(10))
+                }
+                Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..) => {
                     let count = send(control, CB_GETCOUNT, 0, 0).max(0) as usize;
                     let items: Vec<String> = (0..count).map(|i| combo_text(control, i)).collect();
                     let mut frame = RECT::default();
@@ -720,14 +845,34 @@ fn layout(hwnd: HWND, center: bool) {
                 Control::RegisterFiles => ((text(w.font, localized("Register File Types")).0 + s(24)).max(s(88)), text_height + s(10)),
                 // Below, once the column's width is known.
                 Control::Note(_) | Control::FilesNote | Control::DebuggerNote => (0, 0),
+                // Across the label's column and the controls', below.
+                Control::Separator => (0, s(1)),
             };
             sizes.push(size);
         }
 
-        // The column is as wide as its widest control, or NOTE_WIDTH, and the
-        // notes wrap to it. Files' note is as tall as the taller of its two
-        // texts, so the form does not move when it changes.
-        let column_width = sizes.iter().map(|&(w, _)| w).max().unwrap_or(0).max(s(NOTE_WIDTH));
+        // The controls across the column are as wide as the widest of them,
+        // or NOTE_WIDTH, and the notes wrap to it. Files' note is as tall as
+        // the taller of its two texts, so the form does not move when it
+        // changes. The column is as wide as that, or as a pair of sliders
+        // with the second's label, if wider.
+        let across = ROWS.iter().zip(&sizes).filter(|(r, _)| place(r.control) == Place::Across);
+        let across_width = across.map(|(_, &(width, _))| width).max().unwrap_or(0).max(s(NOTE_WIDTH));
+        let pair_width = 2 * s(PAIRED_SLIDER_WIDTH) + s(PAIR_GAP) + second_label_width + s(8);
+        let column_width = across_width.max(pair_width);
+
+        // The sliders and the lists across the column are as wide as the
+        // profile's buttons, as the Mac's are, so the column is even.
+        for (row, spec) in ROWS.iter().enumerate() {
+            if place(spec.control) == Place::Across
+                && matches!(
+                    spec.control,
+                    Control::Slider(..) | Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..)
+                )
+            {
+                sizes[row].0 = across_width;
+            }
+        }
 
         for (row, spec) in ROWS.iter().enumerate() {
             let notes: Vec<String> = match spec.control {
@@ -736,8 +881,8 @@ fn layout(hwnd: HWND, center: bool) {
                 Control::DebuggerNote => vec![debugger_note()],
                 _ => continue,
             };
-            let height = notes.iter().map(|n| wrapped_height(dc, w.note_font, n, column_width)).max().unwrap_or(0);
-            sizes[row] = (column_width, height);
+            let height = notes.iter().map(|n| wrapped_height(dc, w.note_font, n, across_width)).max().unwrap_or(0);
+            sizes[row] = (across_width, height);
         }
 
         unsafe { ReleaseDC(Some(hwnd), dc) };
@@ -752,12 +897,18 @@ fn layout(hwnd: HWND, center: bool) {
                 continue;
             }
 
+            // A pair's second slider stands beside its first.
+            if place(spec.control) == Place::Second {
+                tops[row] = tops[row - 1];
+                continue;
+            }
+
             if bottoms[spec.pane] > 0 {
                 bottoms[spec.pane] += s(8 + spec.extra);
             }
 
             tops[row] = bottoms[spec.pane];
-            bottoms[spec.pane] += sizes[row].1.max(text_height);
+            bottoms[spec.pane] += if spec.control == Control::Separator { sizes[row].1 } else { sizes[row].1.max(text_height) };
         }
 
         // The tab control around its page, which has the forms' margins.
@@ -771,18 +922,35 @@ fn layout(hwnd: HWND, center: bool) {
 
         for (row, spec) in ROWS.iter().enumerate() {
             let (width, height) = sizes[row];
-            let row_height = height.max(text_height);
             let y = top + inside + tops[row];
-            let combo = matches!(spec.control, Control::SystemRom | Control::ExpansionRom | Control::Language);
+
+            if spec.control == Control::Separator {
+                let _ = unsafe { SetWindowPos(w.controls[row], None, left + inside, y, column + column_width, height, SWP_NOZORDER | SWP_NOACTIVATE) };
+                continue;
+            }
+
+            let row_height = height.max(text_height);
+            let combo = matches!(
+                spec.control,
+                Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..)
+            );
             // A combo box's height includes its list.
             let list = if combo { s(200) } else { height };
             let x = left + inside;
+            // The control's left and its label's, which a pair's second
+            // slider has beside the first.
+            let (control_left, label_left, label_room) = if place(spec.control) == Place::Second {
+                let label_left = x + column + s(PAIRED_SLIDER_WIDTH) + s(PAIR_GAP);
+                (label_left + second_label_width + s(8), label_left, second_label_width)
+            } else {
+                (x + column, x, label_width)
+            };
 
             let control = w.controls[row];
             let label_top = y + (row_height - text_height) / 2;
 
             unsafe {
-                let _ = SetWindowPos(control, None, x + column, y + (row_height - height) / 2, width, list, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(control, None, control_left, y + (row_height - height) / 2, width, list, SWP_NOZORDER | SWP_NOACTIVATE);
 
                 // A trackbar draws its channel above its middle, leaving
                 // room for tick marks below even without them: the channel
@@ -795,12 +963,26 @@ fn layout(hwnd: HWND, center: bool) {
                     send(control, TBM_GETCHANNELRECT, 0, (&raw mut channel) as isize);
                     let (inset_left, inset_right) = (channel.left, width - channel.right);
                     let top = label_top + text_height / 2 - (channel.top + channel.bottom) / 2;
-                    let (left, width) = (x + column - inset_left, width + inset_left + inset_right);
+                    let (left, width) = (control_left - inset_left, width + inset_left + inset_right);
                     let _ = SetWindowPos(control, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
 
+                // Save, then Save As… and Show in Explorer beside it.
+                if spec.control == Control::ProfileButtons {
+                    let dc = GetDC(Some(hwnd));
+                    let widths = profile_button_widths(&|t| text_size(dc, w.font, t).0, s);
+                    ReleaseDC(Some(hwnd), dc);
+                    let mut left = control_left;
+                    let top = y + (row_height - height) / 2;
+
+                    for (button, width) in [control, w.profile_buttons[0], w.profile_buttons[1]].into_iter().zip(widths) {
+                        let _ = SetWindowPos(button, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                        left += width + s(BUTTON_GAP);
+                    }
+                }
+
                 if let Some(label) = w.labels[row] {
-                    let _ = SetWindowPos(label, None, x, label_top, label_width, text_height, SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(label, None, label_left, label_top, label_room, text_height, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
             }
         }
@@ -830,6 +1012,16 @@ fn layout(hwnd: HWND, center: bool) {
     }
 
     let _ = unsafe { SetWindowPos(hwnd, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+/// The space between buttons side by side, in device-independent pixels.
+const BUTTON_GAP: i32 = 6;
+
+/// The widths of Save, Save As… and Show in Explorer: each fits its title,
+/// and is at least a button's usual width. `text` measures a title, `s`
+/// scales device-independent pixels.
+fn profile_button_widths(text: &dyn Fn(&str) -> i32, s: impl Fn(i32) -> i32) -> [i32; 3] {
+    ["Save", "Save As…", "Show in Explorer"].map(|title| (text(localized(title)) + s(24)).max(s(75)))
 }
 
 fn combo_text(combo: HWND, index: usize) -> String {
@@ -874,15 +1066,51 @@ pub fn refresh() {
 
             match spec.control {
                 Control::Check(key, _, default) => {
-                    send(control, BM_SETCHECK, settings::bool_setting(key, default) as usize, 0);
+                    send(control, BM_SETCHECK, settings::bool_setting(key, default_check(key, default)) as usize, 0);
                 }
                 Control::Slider(key, min, max) if control != dragged => {
                     let value = settings::f64_setting(key, default_value(key));
                     let position = ((value - min) / (max - min) * SLIDER_STEPS as f64).round() as isize;
                     send(control, TBM_SETPOS, 1, position);
                 }
-                Control::RestoreCrt => {
-                    enable(w.hwnd, control, settings::has_any(&CRT_SLIDERS));
+                Control::Choice(key, choices) => {
+                    let value = settings::u32_setting(key, default_choice(key));
+                    let titles: Vec<String> = choices.iter().map(|(title, _)| localized(title).to_string()).collect();
+                    let selected = choices.iter().position(|&(_, v)| v == value).unwrap_or(0);
+
+                    if send(control, CB_GETDROPPEDSTATE, 0, 0) == 0 {
+                        fill_combo(control, &titles, selected);
+                    }
+                }
+                // The bundled profiles, then the user's, read afresh, with
+                // the current one chosen and marked (modified) when the
+                // settings differ from it, or Custom first when it is gone.
+                Control::Profile if send(control, CB_GETDROPPEDSTATE, 0, 0) == 0 => {
+                    let (current, user) = profiles::current();
+                    let mut titles = Vec::new();
+                    w.profiles.clear();
+
+                    if current.is_none() {
+                        titles.push(localized("Custom").to_string());
+                        w.profiles.push(None);
+                    }
+
+                    for profile in profiles::bundled().iter().chain(user.iter()) {
+                        let chosen = current.as_ref().is_some_and(|c| c.name == profile.name);
+                        titles.push(if chosen { profiles::current_title() } else { profile.title() });
+                        w.profiles.push(Some(profile.name.clone()));
+                    }
+
+                    let name = current.map(|c| c.name);
+                    let selected = w.profiles.iter().position(|p| *p == name).unwrap_or(0);
+                    fill_combo(control, &titles, selected);
+                }
+                // Save only into the user's own profile; profiles are chosen
+                // and saved only with CRT Effects on.
+                Control::ProfileButtons => {
+                    let crt = settings::bool_setting(CRT_EFFECTS, true);
+                    enable(w.hwnd, control, crt && profiles::can_save());
+                    enable(w.hwnd, w.profile_buttons[0], crt);
                 }
                 Control::FilesNote => {
                     let note = if crate::file_types::registered_here() { FILES_REGISTERED_NOTE } else { FILES_NOTE };
@@ -954,6 +1182,12 @@ pub fn refresh() {
         let available = key_click_available.unwrap_or(w.key_click_available);
         let key_click = ROWS.iter().position(|r| matches!(r.control, Control::Check(KEY_CLICK, ..))).unwrap_or(0);
         enable(w.hwnd, w.controls[key_click], available);
+
+        // What frames the picture applies only with CRT Effects on.
+        let crt = settings::bool_setting(CRT_EFFECTS, true);
+        for row in ROWS.iter().enumerate().filter(|(_, r)| needs_crt(r.control)) {
+            enable(w.hwnd, w.controls[row.0], crt);
+        }
 
         // The drive sounds' settings apply only while they are on.
         let drives = settings::bool_setting(DRIVE_SOUNDS, true);
@@ -1041,6 +1275,35 @@ fn combo_chosen(hwnd: HWND, row: usize, combo: HWND) {
         }
     });
 
+    if let Control::Choice(key, choices) = ROWS[row].control {
+        if let Some(&(_, value)) = choices.get(index)
+            && settings::u32_setting(key, default_choice(key)) != value
+        {
+            // Zoom shows the Zoom setting's view, not Real Size's.
+            if key == CRT_ZOOM {
+                crate::emu_window::with_emu(|emu| emu.set_real_size(false));
+            }
+
+            settings::set_u32_setting(key, value);
+            crate::settings_changed(hwnd);
+        }
+
+        return;
+    }
+
+    if ROWS[row].control == Control::Profile {
+        let name = WINDOW.with_borrow(|w| w.as_ref().and_then(|w| w.profiles.get(index).cloned().flatten()));
+        let (current, user) = profiles::current();
+        let all = profiles::bundled().iter().chain(user.iter()).chain(current.iter());
+
+        if let Some(profile) = all.into_iter().find(|p| Some(&p.name) == name.as_ref()) {
+            profiles::apply(profile);
+        }
+
+        crate::settings_changed(hwnd);
+        return;
+    }
+
     match (ROWS[row].control, item) {
         (Control::SystemRom, Some(RomItem::Rom(Some(rom)))) => {
             if rom != roms::system_rom_setting() {
@@ -1090,6 +1353,19 @@ fn command(hwnd: HWND, id: i32, code: u32, control: HWND) {
         return;
     }
 
+    match id {
+        ID_SAVE_PROFILE_AS if code == BN_CLICKED => {
+            profiles::save_as(hwnd);
+            crate::settings_changed(hwnd);
+            return;
+        }
+        ID_SHOW_PROFILES if code == BN_CLICKED => {
+            profiles::show_folder();
+            return;
+        }
+        _ => {}
+    }
+
     let row = (id - FIRST_ID) as usize;
     let Some(spec) = ROWS.get(row) else {
         return;
@@ -1101,13 +1377,9 @@ fn command(hwnd: HWND, id: i32, code: u32, control: HWND) {
             settings::set_bool_setting(key, on);
             crate::settings_changed(hwnd);
         }
-        // Back to the defaults; CRT Effects and 3D Frame on or off are left
-        // alone.
-        Control::RestoreCrt if code == BN_CLICKED => {
-            for key in CRT_SLIDERS {
-                settings::set(SECTION_SETTINGS, key, None);
-            }
-
+        // Save: into the current profile, which is the user's.
+        Control::ProfileButtons if code == BN_CLICKED => {
+            profiles::save_current(hwnd);
             crate::settings_changed(hwnd);
         }
         Control::RegisterFiles if code == BN_CLICKED => {
@@ -1117,7 +1389,7 @@ fn command(hwnd: HWND, id: i32, code: u32, control: HWND) {
 
             refresh();
         }
-        Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance => {
+        Control::SystemRom | Control::ExpansionRom | Control::Language | Control::Appearance | Control::Profile | Control::Choice(..) => {
             let dropped = send(control, CB_GETDROPPEDSTATE, 0, 0) != 0;
 
             if code == CBN_CLOSEUP || (code == CBN_SELCHANGE && !dropped) {
@@ -1142,6 +1414,11 @@ fn close(hwnd: HWND) {
 }
 
 /// The notes are gray, as secondary text.
+fn is_separator(control: HWND) -> bool {
+    let id = unsafe { GetDlgCtrlID(control) };
+    ROWS.get((id - FIRST_ID) as usize).is_some_and(|r| r.control == Control::Separator)
+}
+
 fn is_note(control: HWND) -> bool {
     let id = unsafe { GetDlgCtrlID(control) };
     ROWS.get((id - FIRST_ID) as usize).is_some_and(|r| matches!(r.control, Control::Note(_) | Control::FilesNote | Control::DebuggerNote))
@@ -1202,6 +1479,11 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let dc = HDC(wparam.0 as *mut _);
             let control = HWND(lparam.0 as *mut _);
+
+            if is_separator(control) {
+                return LRESULT(theme::brush(theme::separator_color()).0 as isize);
+            }
+
             let gray = is_note(control) || is_dimmed_label(control);
 
             let text = if gray { theme::gray_text_color() } else { theme::text_color() };

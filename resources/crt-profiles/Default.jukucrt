@@ -1,0 +1,24 @@
+; A Juku CRT profile: the picture's settings, for the Juku emulator on any
+; platform. Each number is its setting's own, as its slider sets it.
+;
+; Default: tuned against photos of a working Juku and of similar monitors,
+; then set by eye by someone who used the real machine. These are the CRT
+; settings' defaults on every platform.
+[Profile]
+Format = 1
+Brightness = 0.5
+Contrast = 1.02
+HPosition = 1
+VPosition = 1
+HSize = 1
+VSize = 1
+HLinearity = 1
+VLinearity = 1
+Pincushion = 1
+Scanlines = 0.68
+Glow = 0.085
+Zoom = screen-and-bezel
+Material = satin
+Room = home
+RoomLight = 0.34
+GlassReflections = 1

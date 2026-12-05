@@ -8,6 +8,8 @@ use core::ptr;
 use std::sync::Arc;
 
 use crate::audio::AudioRing;
+use crate::crt::profile::{self, Values as ProfileValues};
+use crate::crt::{self, CrtSettings, CrtUniforms, TubeMargins};
 use crate::floppy::Disk;
 use crate::machine::Machine;
 use crate::snapshot::{self, SnapshotError};
@@ -324,6 +326,139 @@ pub extern "C" fn juku_keycap_count() -> usize {
     crate::keyboard::layout::KEYCAPS.len()
 }
 
+/// The size of the monitor badge's bitmap (`badge`), in pixels.
+///
+/// # Safety
+/// `width` and `height` must be valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_badge_size(width: *mut usize, height: *mut usize) {
+    unsafe {
+        width.write(crate::badge::MASK_WIDTH);
+        height.write(crate::badge::MASK_HEIGHT);
+    }
+}
+
+/// Draws the monitor badge's bitmap (`badge::mask`) into `out`, one byte a
+/// pixel, row by row from the top. Returns its length; if it is more than
+/// `capacity`, nothing is written.
+///
+/// # Safety
+/// `out` must be valid for `capacity` bytes of writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_badge_mask(out: *mut u8, capacity: usize) -> usize {
+    unsafe { copy_out(&crate::badge::mask(), out, capacity) }
+}
+
+/// The room around the tube for the Zoom setting `zoom` (`crt::margins`).
+#[unsafe(no_mangle)]
+pub extern "C" fn juku_crt_margins(zoom: u32, crt_effects: bool) -> TubeMargins {
+    crt::margins(zoom, crt_effects)
+}
+
+/// The size of a view that shows the tube at the View menu's size `halves`
+/// (`crt::content_size`), in points.
+///
+/// # Safety
+/// `width` and `height` must be valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_content_size(halves: u32, margins: TubeMargins, width: *mut f64, height: *mut f64) {
+    let (w, h) = crt::content_size(halves, margins);
+    unsafe {
+        width.write(w);
+        height.write(h);
+    }
+}
+
+/// The View menu's size a view of `width` × `height` pixels draws the tube
+/// at, or 0 (`crt::halves`).
+#[unsafe(no_mangle)]
+pub extern "C" fn juku_crt_halves(width: f32, height: f32, margins: TubeMargins, scale: f32) -> u32 {
+    crt::halves(width, height, margins, scale)
+}
+
+/// Writes the uniforms of the CRT passes for a draw (`crt::uniforms`) to `out`.
+///
+/// # Safety
+/// `settings` must be valid for reads and `out` for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_uniforms(
+    settings: *const CrtSettings,
+    width: f32,
+    height: f32,
+    elapsed: f64,
+    real_size: f32,
+    thumbnail: bool,
+    out: *mut CrtUniforms,
+) {
+    unsafe { out.write(crt::uniforms(&*settings, width, height, elapsed, real_size, thumbnail)) };
+}
+
+/// Whether the scene drawn with `a` differs from the one drawn with `b`
+/// (`crt::scene_changed`).
+///
+/// # Safety
+/// `a` and `b` must be valid for reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_scene_changed(a: *const CrtUniforms, b: *const CrtUniforms) -> bool {
+    crt::scene_changed(unsafe { &*a }, unsafe { &*b })
+}
+
+/// Draws the test pattern into `frame` (`crt::test_pattern::draw`), in place
+/// of its picture; its sequence number and active area stay as they are.
+///
+/// # Safety
+/// `frame` must be valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_test_pattern(frame: *mut Frame) {
+    crt::test_pattern::draw(unsafe { &mut *frame });
+}
+
+/// Reads a CRT profile file's `len` bytes (`crt::profile::parse`) over
+/// `fallback`, or over the bundled Default profile's own values if it is
+/// NULL, into `out`. False, and nothing written, if the file is not UTF-8 or
+/// has no known key.
+///
+/// # Safety
+/// `text` must point to `len` readable bytes, `fallback` be NULL or valid
+/// for reads, and `out` be valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_profile_read(
+    text: *const u8,
+    len: usize,
+    fallback: *const ProfileValues,
+    out: *mut ProfileValues,
+) -> bool {
+    let fallback = if fallback.is_null() { &profile::BASE } else { unsafe { &*fallback } };
+    let values = str::from_utf8(unsafe { bytes(text, len) }).ok().and_then(|text| profile::parse(text, fallback));
+
+    if let Some(values) = values {
+        unsafe { out.write(values) };
+    }
+
+    values.is_some()
+}
+
+/// Writes the CRT profile file for `values` (`crt::profile::file_text`), in
+/// UTF-8, to `out`. Returns its length; if it is more than `capacity`,
+/// nothing is written.
+///
+/// # Safety
+/// `values` must be valid for reads, and `out` for `capacity` bytes of writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_profile_write(values: *const ProfileValues, out: *mut u8, capacity: usize) -> usize {
+    unsafe { copy_out(profile::file_text(&*values).as_bytes(), out, capacity) }
+}
+
+/// Whether the settings `a` differ from the profile values `b`
+/// (`crt::profile::Values::differs`).
+///
+/// # Safety
+/// `a` and `b` must be valid for reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_crt_profile_differs(a: *const ProfileValues, b: *const ProfileValues) -> bool {
+    unsafe { &*a }.differs(unsafe { &*b })
+}
+
 /// The keyboard picture's size in drawing units (`keyboard::drawing`).
 ///
 /// # Safety
@@ -343,6 +478,18 @@ pub unsafe extern "C" fn juku_keyboard_size(width: *mut f32, height: *mut f32) {
 /// `out` must be null or valid for `capacity` bytes of writes, for `'a`.
 unsafe fn out_bytes<'a>(out: *mut u8, capacity: usize) -> &'a mut [u8] {
     if out.is_null() { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(out, capacity) } }
+}
+
+/// Copies `bytes` to `out` if they fit in `capacity`; returns their length.
+///
+/// # Safety
+/// `out` must be null or valid for `capacity` bytes of writes.
+unsafe fn copy_out(bytes: &[u8], out: *mut u8, capacity: usize) -> usize {
+    if let Some(out) = unsafe { out_bytes(out, capacity) }.get_mut(..bytes.len()) {
+        out.copy_from_slice(bytes);
+    }
+
+    bytes.len()
 }
 
 /// Draws the keyboard (`keyboard::drawing`) into `out`: `down` and

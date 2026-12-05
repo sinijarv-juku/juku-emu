@@ -5,6 +5,7 @@
 #import "Core.m"
 #import "Disks.m"
 #import "KeyboardWindow.m"
+#import "Profiles.m"
 #import "Renderer.m"
 #import "Roms.m"
 #import "Settings.m"
@@ -142,6 +143,19 @@ static void createMenubar(DiskDrives *disks)
     NSMenuItem *viewMenuItem = [mainMenu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
     NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:localized(@"View")];
     addMenuItem(viewMenu, @"CRT Effects", @selector(toggleCRTEffects:), @"e");
+    // CRT Profile: its items are made each time it opens (Profiles.m).
+    static ProfileMenu *profileMenu;
+    profileMenu = [[ProfileMenu alloc] init];
+    NSMenuItem *profileItem = addMenuItem(viewMenu, @"CRT Profile", NULL, @"");
+    [profileItem setSubmenu:[profileMenu menu]];
+    // Zoom In and Out step through the Zoom setting (Renderer.m). EmuView
+    // takes their keys by the keycaps' characters, + (or =) and −; the menu
+    // shows them as they are, not as a keyboard layout would move them.
+    NSMenuItem *zoomIn = addMenuItem(viewMenu, @"Zoom In", @selector(zoomIn:), @"+");
+    NSMenuItem *zoomOut = addMenuItem(viewMenu, @"Zoom Out", @selector(zoomOut:), @"-");
+    [zoomIn setAllowsAutomaticKeyEquivalentLocalization:NO];
+    [zoomOut setAllowsAutomaticKeyEquivalentLocalization:NO];
+    addMenuItem(viewMenu, @"Real Size", @selector(toggleRealSize:), @"0");
     [viewMenu addItem:[NSMenuItem separatorItem]];
 
     // 1.5× in English, 1,5× in Estonian: the decimal mark of the user's region.
@@ -173,24 +187,23 @@ static void createMenubar(DiskDrives *disks)
     [NSApp setMainMenu:mainMenu];
 }
 
-// View → Size: at N× the tube is N points per raster line (287 visible
-// lines), so 2N pixels on a retina display. The window around it depends on
-// the bezel margin (Renderer.m), which is set by CRT Effects and 3D Frame.
+// View → Size: at N× the tube is N points per raster line, 306 N tall
+// (kGlassLines), so 2N pixels on a retina display. The window around it
+// depends on the margins round the tube (core/src/crt.rs), which CRT
+// Effects and Zoom set.
 // The size is given in half steps: 3 is 1.5×.
-static NSSize contentSizeForHalves(int halves, float margin)
+static NSSize contentSizeForHalves(int halves, TubeMargins margins)
 {
-    CGFloat height = round(kCanvasHeight * halves * 0.5 * (1.0 + margin));
-    return NSMakeSize(round(height * kTubeAspect), height);
+    double width, height;
+    juku_crt_content_size((uint32_t)halves, margins, &width, &height);
+    return NSMakeSize(width, height);
 }
 
 // The size, in half steps, a content view of `size` draws the tube at in a
 // window, or 0 if it is not a whole half step.
 static int halvesForContentSize(NSSize size)
 {
-    simd_float4 tube = tubeRect((float)size.width, (float)size.height, tubeMargin(NO));
-    float half = kCanvasHeight * 0.5f;
-    int halves = (int)lroundf(tube.w / half);
-    return halves > 0 && fabsf(tube.w - halves * half) <= 1.0f ? halves : 0;
+    return (int)juku_crt_halves((float)size.width, (float)size.height, tubeMargins(), 1.0f);
 }
 
 // `window` with a content view of `size` fits on its screen, or on the main
@@ -206,12 +219,12 @@ static NSWindow *createWindow(JukuMachine *machine, const JukuAudio *audio, Disk
 {
     NSWindowStyleMask styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                   NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    NSRect contentRect = { NSZeroPoint, contentSizeForHalves(kMinWindowHalves, tubeMargin(NO)) };
+    NSRect contentRect = { NSZeroPoint, contentSizeForHalves(kMinWindowHalves, tubeMargins()) };
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect styleMask:styleMask backing:NSBackingStoreBuffered defer:YES];
 
     // It opens at the largest size that fits on the screen.
     for (int halves = kMaxWindowHalves; halves > kMinWindowHalves; halves--) {
-        NSSize size = contentSizeForHalves(halves, tubeMargin(NO));
+        NSSize size = contentSizeForHalves(halves, tubeMargins());
 
         if (windowFits(window, size)) {
             contentRect.size = size;
@@ -221,8 +234,8 @@ static NSWindow *createWindow(JukuMachine *machine, const JukuAudio *audio, Disk
     }
 
     [window setTitle:localized(@"Window")];
-    [window setContentAspectRatio:NSMakeSize(4.0, 3.0)];
-    [window setContentMinSize:contentSizeForHalves(kMinWindowHalves, 0.0f)];
+    [window setContentAspectRatio:NSMakeSize(kTubeAspect, 1.0)];
+    [window setContentMinSize:contentSizeForHalves(kMinWindowHalves, juku_crt_margins(0, false))];
     [window setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
     [window center];
 
@@ -850,6 +863,37 @@ static void fatalError(NSString *message)
     setSetting(kSettingCRTEffects, @(!settingBool(kSettingCRTEffects)));
 }
 
+// Zoom In shows less of the monitor round the tube, Zoom Out more. Both
+// leave Real Size, for the Zoom setting's view.
+- (void)zoomIn:(id)sender
+{
+    if (settingBool(kSettingCRTEffects)) {
+        [[self emuView] setRealSize:NO];
+        setSetting(kSettingZoom, @(MAX(zoomLevel() - 1, 0)));
+    }
+}
+
+- (void)zoomOut:(id)sender
+{
+    if (settingBool(kSettingCRTEffects)) {
+        [[self emuView] setRealSize:NO];
+        setSetting(kSettingZoom, @(MIN(zoomLevel() + 1, kZoomLevels - 1)));
+    }
+}
+
+// Real Size shows the monitor as large as it is, in full screen: it takes
+// the window there, and choosing it again goes back to the Zoom setting's
+// view, still in full screen.
+- (void)toggleRealSize:(id)sender
+{
+    EmuView *view = [self emuView];
+    [view setRealSize:![view realSize]];
+
+    if ([view realSize] && !([_window styleMask] & NSWindowStyleMaskFullScreen)) {
+        [_window toggleFullScreen:nil];
+    }
+}
+
 - (void)selectWindowScale:(NSMenuItem *)sender
 {
     if ([_window styleMask] & NSWindowStyleMaskFullScreen) {
@@ -858,7 +902,7 @@ static void fatalError(NSString *message)
 
     NSRect frame = [_window frame];
     NSRect content = [_window contentRectForFrameRect:frame];
-    content.size = contentSizeForHalves((int)[sender tag], tubeMargin(NO));
+    content.size = contentSizeForHalves((int)[sender tag], tubeMargins());
     NSRect newFrame = [_window frameRectForContentRect:content];
     newFrame.origin.y = NSMaxY(frame) - newFrame.size.height;   // keep the title bar in place
 
@@ -928,12 +972,27 @@ static void fatalError(NSString *message)
         BOOL windowed = !([_window styleMask] & NSWindowStyleMaskFullScreen);
         BOOL current = windowed && halvesForContentSize([[_window contentView] bounds].size) == halves;
         [item setState:current ? NSControlStateValueOn : NSControlStateValueOff];
-        return windowed && windowFits(_window, contentSizeForHalves(halves, tubeMargin(NO)));
+        return windowed && windowFits(_window, contentSizeForHalves(halves, tubeMargins()));
+    }
+
+    // Zoom frames the CRT picture; with CRT Effects off it does nothing.
+    if ([item action] == @selector(zoomIn:)) {
+        return settingBool(kSettingCRTEffects) && zoomLevel() > 0;
+    }
+
+    if ([item action] == @selector(zoomOut:)) {
+        return settingBool(kSettingCRTEffects) && zoomLevel() < kZoomLevels - 1;
     }
 
     if ([item action] == @selector(toggleCRTEffects:)) {
         [item setState:settingBool(kSettingCRTEffects) ? NSControlStateValueOn : NSControlStateValueOff];
         return YES;
+    }
+
+    // Real Size is of the CRT picture's monitor, on a screen whose size is known.
+    if ([item action] == @selector(toggleRealSize:)) {
+        [item setState:[[self emuView] realSize] ? NSControlStateValueOn : NSControlStateValueOff];
+        return settingBool(kSettingCRTEffects) && [[self emuView] canShowRealSize];
     }
 
     if ([item action] == @selector(quickLoad:) || [item action] == @selector(saveQuickSaveAs:)) {
@@ -955,6 +1014,7 @@ static void fatalError(NSString *message)
 - (void)applicationWillFinishLaunching:(NSNotification *)aNotification
 {
     [Settings registerDefaults];
+    registerDefaultProfile();
     // One window only: keep AppKit from adding tab items to the View menu.
     [NSWindow setAllowsAutomaticWindowTabbing:NO];
     // A ROM no longer in the app, or a file that has gone, falls back to the

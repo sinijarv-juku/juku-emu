@@ -111,20 +111,41 @@ Capture Mouse in the Input menu does it any time, and lets it go again.
 | Pause | ⌘P | Alt+P |
 | Warp speed (up to 20×, muted) | ⌘W | Alt+W |
 | CRT effects on and off | ⌘E | Alt+E |
+| Zoom in and out | ⌘+ / ⌘− | Alt++ / Alt+− |
+| Real size: the monitor as large as it is, in full screen | ⌘0 | Alt+0 |
 | Capture and release the mouse | ⌘M | Alt+M |
 | Show and hide the keyboard | ⌘K | Alt+K |
 | Full screen | ⌃⌘F | Alt+Enter |
 | Settings | ⌘, | Alt+, |
 
+**CRT profiles** save the picture's settings, all but CRT Effects, under
+a name: View → CRT Profile chooses one, and Save Profile As… makes one of
+your own. Default and Raster (the glass alone, for using the Juku) come
+with the app and cannot be changed; choosing Default sets the picture
+back to its defaults. Your own are `.jukucrt` files in Application
+Support/Juku/CRT Profiles on the Mac and
+`%LOCALAPPDATA%\Juku\CRT Profiles` on Windows, which Show Profiles in
+Finder (in Explorer) opens: rename, delete or share them there, as a
+profile reads the same on any machine.
+
 **Expansion ROMs.** Machine → Expansion ROM → Other… plugs in a ROM file,
 such as JBASIC; type `A` at the `*` prompt to start it.
 
 **Settings** has four panes. General: the mouse speed, the language and,
-on Windows, light or dark mode. Display: the CRT effects and the
-picture's look. Sound: the key click, the drive sounds, their volume and
-how far apart the two drives are heard. Machine: the system ROM, the
-expansion ROM, the speed of the timer some programs need (RDEM, for one)
-and the debugger.
+on Windows, light or dark mode. Display: the CRT effects, the CRT
+profile (above), the monitor's controls (brightness, contrast, the
+picture's horizontal and vertical position, size and linearity, and
+pincushion, with a test pattern to set them by), the CRT's look
+(scanlines and glow), the monitor's plastic, satin black, glossy brown
+or matte light gray, the room light around it, the room itself, at home,
+at home at night or in a computer class at school, and whether the glass
+mirrors it, and Zoom, how much of the monitor shows: the tube alone, the
+screen, the screen and the bezel, the screen and the badge, or the whole
+monitor.
+Sound: the key click, the drive sounds, their volume and how far apart
+the two drives are heard. Machine: the system ROM, the expansion ROM,
+the speed of the timer some programs need (RDEM, for one) and the
+debugger.
 
 ## More
 
@@ -133,6 +154,9 @@ and the debugger.
 - [The Juku](docs/Juku_machine_description.md): our best understanding
   of how the real machine works, its memory and ports, devices, keyboard,
   video and RomBios, and where each piece of it comes from.
+- [The display](docs/Juku_display_description.md): the МС6105 monitor and
+  its tube, from their documents and photos, as the emulator's picture is
+  modeled on them.
 - [The emulator's design](docs/Emulator_spec.md): how it is built, and the
   decisions taken.
 - [juku3000](https://github.com/infoaed/juku3000) (in Estonian): the
