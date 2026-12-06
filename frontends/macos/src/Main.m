@@ -122,6 +122,13 @@ static void createMenubar(DiskDrives *disks)
         [addMenuItem(driveMenu, @"New Disk", @selector(newDisk:), @"") setTag:drive];
         NSMenuItem *recent = addMenuItem(driveMenu, @"Recent Images", NULL, @"");
         [driveMenu setSubmenu:[disks recentMenuForDrive:drive] forItem:recent];
+        // Option-Cmd-1 and -2 pop the list up over the window. A submenu's
+        // item cannot show a shortcut, so the shortcut is a hidden item's.
+        NSMenuItem *popUp = addMenuItem(driveMenu, @"Recent Images", @selector(popUpRecentDisks:), key);
+        [popUp setKeyEquivalentModifierMask:NSEventModifierFlagCommand | NSEventModifierFlagOption];
+        [popUp setTag:drive];
+        [popUp setHidden:YES];
+        [popUp setAllowsKeyEquivalentWhenHidden:YES];
         [driveMenu addItem:[NSMenuItem separatorItem]];
         [addMenuItem(driveMenu, @"Save Disk…", @selector(saveDisk:), @"") setTag:drive];
         NSMenuItem *eject = addMenuItem(driveMenu, @"Eject", @selector(ejectDisk:), key);
@@ -373,6 +380,11 @@ static void fatalError(NSString *message)
 - (void)ejectDisk:(NSMenuItem *)sender
 {
     [_disks eject:(int)[sender tag]];
+}
+
+- (void)popUpRecentDisks:(NSMenuItem *)sender
+{
+    [[self emuView] popUpMenu:[_disks recentPopUpMenuForDrive:(int)[sender tag]]];
 }
 
 - (void)swapDisks:(id)sender
@@ -1028,6 +1040,10 @@ static void fatalError(NSString *message)
 
     if ([item action] == @selector(saveDisk:) || [item action] == @selector(ejectDisk:)) {
         return [_disks hasDisk:drive];
+    }
+
+    if ([item action] == @selector(popUpRecentDisks:)) {
+        return [_window isVisible] && ![_window isMiniaturized];
     }
 
     if ([item action] == @selector(swapDisks:)) {

@@ -63,6 +63,9 @@ static const double kCursorIdleSeconds = 3.0;
 
 @property(nonatomic, readonly) BOOL mouseCaptured;
 - (void)toggleMouseCapture;
+// Pops up `menu` in the middle of the view, which in full screen is the
+// middle of the screen. The keys and the mouse are let go first.
+- (void)popUpMenu:(NSMenu *)menu;
 
 // The machine stops; the picture stays on the screen. While a debugger is
 // connected this is the debugger's stop (spec §12.3).
@@ -317,6 +320,20 @@ static const double kCursorIdleSeconds = 3.0;
     [self updateTitle];
     _mouseX = 0;
     _mouseY = 0;
+}
+
+- (void)popUpMenu:(NSMenu *)menu
+{
+    juku_keys_release_all(_machine);
+    [self releaseMouse];
+
+    // The location is the menu's top left corner (the view is not flipped).
+    NSSize size = [menu size];
+    NSPoint at = NSMakePoint(NSMidX([self bounds]) - size.width / 2, NSMidY([self bounds]) + size.height / 2);
+
+    [NSCursor setHiddenUntilMouseMoves:NO];
+    [menu popUpMenuPositioningItem:nil atLocation:at inView:self];
+    [self cursorMoved];
 }
 
 - (void)releaseMouse

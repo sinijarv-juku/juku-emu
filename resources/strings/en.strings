@@ -95,6 +95,8 @@
 "Paused" = "Paused";
 "Warp Speed (%.0f×)" = "Warp Speed (%.0f×)";
 "Recent Images" = "Recent Images";
+"Insert in A:" = "Insert in A:";
+"Insert in B:" = "Insert in B:";
 "Clear Menu" = "Clear Menu";
 "Mouse Speed:" = "Mouse Speed:";
 "Sound" = "Sound";
@@ -224,8 +226,6 @@
 "Light" = "Light";
 "Dark" = "Dark";
 "Disks have unsaved changes." = "Disks have unsaved changes.";
-"Insert in A:" = "Insert in A:";
-"Insert in B:" = "Insert in B:";
 "VS Code and other DAP clients connect on port %ld, from this PC only." = "VS Code and other DAP clients connect on port %ld, from this PC only.";
 "Show in Explorer" = "Show in Explorer";
 "Show Profiles in Explorer" = "Show Profiles in Explorer";

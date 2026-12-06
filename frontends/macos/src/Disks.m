@@ -38,6 +38,7 @@ enum {
 - (void)toggleWriteProtect:(int)drive;
 // Disks → A: or B: → Recent Images, which inserts in that drive.
 - (NSMenu *)recentMenuForDrive:(int)drive;
+- (NSMenu *)recentPopUpMenuForDrive:(int)drive;
 // The drive's item in the Disks menu: "A:" alone for an empty drive, else
 // "A: " and the disk's name, in square brackets for a disk that is not saved
 // to a file, with a dot for one the running program has written to.
@@ -237,6 +238,11 @@ static NSArray<UTType *> *diskImageTypes(void)
 - (NSMenu *)recentMenuForDrive:(int)drive
 {
     return [_recent menuForDrive:drive];
+}
+
+- (NSMenu *)recentPopUpMenuForDrive:(int)drive
+{
+    return [_recent popUpMenuForDrive:drive];
 }
 
 - (NSString *)menuTitleForDrive:(int)drive

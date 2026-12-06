@@ -108,6 +108,7 @@ Capture Mouse in the Input menu does it any time, and lets it go again.
 | Power cycle | ⇧⌘R | Alt+Shift+R |
 | Insert a disk in A: / B: | ⌘1 / ⌘2 | Alt+1 / Alt+2 |
 | Eject A: / B: | ⇧⌘1 / ⇧⌘2 | Alt+Shift+1 / Alt+Shift+2 |
+| Recent images for A: / B: | ⌥⌘1 / ⌥⌘2 | Alt, D, A, R / Alt, D, B, R |
 | Quick save / quick load | ⌘S / ⌘L | Alt+S / Alt+L |
 | Save snapshot / open snapshot | ⇧⌘S / ⌘O | Alt+Shift+S / Alt+O |
 | Pause | ⌘P | Alt+P |

@@ -19,6 +19,9 @@ static const NSUInteger kMaxRecentDisks = 10;
 - (void)noteURL:(NSURL *)url;
 // The list for each drive's submenu; its items insert in that drive.
 - (NSMenu *)menuForDrive:(int)drive;
+// The same list in a menu of its own, headed "Insert in A:" or "Insert in
+// B:", to pop up over the window (Option-Cmd-1, Option-Cmd-2).
+- (NSMenu *)popUpMenuForDrive:(int)drive;
 
 @end
 
@@ -106,12 +109,26 @@ static NSURL *resolveBookmark(NSData *bookmark)
     [[NSDocumentController sharedDocumentController] clearRecentDocuments:sender];
 }
 
-// Each image is an item that inserts it in the menu's drive. Images that
-// can no longer be found are left out.
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
-    NSInteger drive = [_menus indexOfObject:menu];
     [menu removeAllItems];
+    [self fillMenu:menu drive:[_menus indexOfObject:menu]];
+}
+
+- (NSMenu *)popUpMenuForDrive:(int)drive
+{
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:localized(@"Recent Images")];
+    [menu addItem:[NSMenuItem sectionHeaderWithTitle:localized(drive == 0 ? @"Insert in A:" : @"Insert in B:")]];
+    [self fillMenu:menu drive:drive];
+    return menu;
+}
+
+// Each image is an item that inserts it in the drive. Images that can no
+// longer be found are left out.
+- (void)fillMenu:(NSMenu *)menu drive:(NSInteger)drive
+{
+    NSInteger items = [menu numberOfItems];
+
 
     for (NSData *bookmark in storedBookmarks()) {
         NSURL *url = resolveBookmark(bookmark);
@@ -128,7 +145,7 @@ static NSURL *resolveBookmark(NSData *bookmark)
         [item setToolTip:[url path]];
     }
 
-    if ([menu numberOfItems] > 0) {
+    if ([menu numberOfItems] > items) {
         [menu addItem:[NSMenuItem separatorItem]];
     }
 

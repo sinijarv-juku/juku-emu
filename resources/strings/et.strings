@@ -95,6 +95,8 @@
 "Paused" = "Peatatud";
 "Warp Speed (%.0f×)" = "Turbokiirus (%.0f×)";
 "Recent Images" = "Hiljutised kettad";
+"Insert in A:" = "Sisesta seadmesse A:";
+"Insert in B:" = "Sisesta seadmesse B:";
 "Clear Menu" = "Tühjenda menüü";
 "Mouse Speed:" = "Hiire kiirus:";
 "Sound" = "Heli";
@@ -224,8 +226,6 @@
 "Light" = "Hele";
 "Dark" = "Tume";
 "Disks have unsaved changes." = "Ketastel on salvestamata muudatusi.";
-"Insert in A:" = "Sisesta seadmesse A:";
-"Insert in B:" = "Sisesta seadmesse B:";
 "VS Code and other DAP clients connect on port %ld, from this PC only." = "VS Code ja teised DAP-kliendid ühenduvad pordil %ld, ainult sellest arvutist.";
 "Show in Explorer" = "Näita Exploreris";
 "Show Profiles in Explorer" = "Näita profiile Exploreris";
