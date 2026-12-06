@@ -1497,8 +1497,19 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         // The Keyboard window's tags follow the layout (spec §11.3).
         WM_INPUTLANGCHANGE => crate::keyboard_window::layout_changed(),
+        // Back from another window, such as Settings, or another app: in
+        // full screen the cursor hides at once, without waiting for the
+        // mouse to move; if it cannot yet (a button held), the countdown
+        // starts.
         WM_SETFOCUS => {
-            with_emu(|emu| emu.left_alt = unsafe { GetKeyState(VK_LMENU.0 as i32) } < 0);
+            with_emu(|emu| {
+                emu.left_alt = unsafe { GetKeyState(VK_LMENU.0 as i32) } < 0;
+                emu.hide_idle_cursor();
+
+                if emu.full_screen && !emu.cursor_hidden {
+                    emu.cursor_moved();
+                }
+            });
         }
         WM_KILLFOCUS => {
             with_emu(|emu| {

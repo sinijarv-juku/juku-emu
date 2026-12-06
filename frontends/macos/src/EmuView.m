@@ -362,7 +362,9 @@ static const double kCursorIdleSeconds = 3.0;
 // ---- Cursor in full screen --------------------------------------------------
 // The cursor hides on entering full screen, shows again when the mouse moves
 // (AppKit's setHiddenUntilMouseMoves) and hides once it has been still for
-// kCursorIdleSeconds. A captured mouse hides it anyway (above).
+// kCursorIdleSeconds, or at once when the window is key again after another
+// window, such as Settings, closes over it. A captured mouse hides it anyway
+// (above).
 
 - (BOOL)fullScreen
 {
@@ -384,6 +386,13 @@ static const double kCursorIdleSeconds = 3.0;
     [self hideIdleCursor];
     _inFullScreen = YES;
     [self applyRealSize];
+}
+
+// Back from another window, or from another app: the cursor that showed
+// there hides at once, without waiting for the mouse to move.
+- (void)windowDidBecomeKey:(NSNotification *)notification
+{
+    [self hideIdleCursor];
 }
 
 - (void)windowWillExitFullScreen:(NSNotification *)notification
@@ -515,6 +524,7 @@ static const double kCursorIdleSeconds = 3.0;
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         [center addObserver:self selector:@selector(windowWillClose:) name:NSWindowWillCloseNotification object:[self window]];
         [center addObserver:self selector:@selector(windowDidResignKey:) name:NSWindowDidResignKeyNotification object:[self window]];
+        [center addObserver:self selector:@selector(windowDidBecomeKey:) name:NSWindowDidBecomeKeyNotification object:[self window]];
         [center addObserver:self selector:@selector(setNeedsRedraw) name:NSUserDefaultsDidChangeNotification object:nil];
         [center addObserver:self selector:@selector(setNeedsRedraw) name:kTestPatternDidChangeNotification object:nil];
         [center addObserver:self selector:@selector(setNeedsRedraw) name:NSWindowDidChangeOcclusionStateNotification object:[self window]];
