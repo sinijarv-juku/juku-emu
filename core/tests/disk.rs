@@ -77,3 +77,26 @@ fn blank_disk_takes_files() {
     println!("{}", text.join("\n"));
     assert!(text.iter().any(|l| l.contains("NEW") && l.contains("COM")), "{text:?}");
 }
+
+/// Swapping the drives' disks takes each with its contents, its changed
+/// flag and its Write Protect; a lone disk moves to the other drive.
+#[test]
+fn swapping_moves_each_disk_whole() {
+    let rom = load_rom();
+    let mut m = Machine::new(&rom).unwrap();
+    m.insert_blank_disk(0);
+    let mut image = m.disk(0).unwrap().data().to_vec();
+    image[0] ^= 0xFF;
+    m.insert_disk(1, image.clone(), true).unwrap();
+
+    m.swap_disks();
+    assert_eq!(m.disk(0).unwrap().data(), &image[..]);
+    assert!(m.disk(0).unwrap().write_protect());
+    assert!(!m.disk(1).unwrap().write_protect());
+    assert_ne!(m.disk(1).unwrap().data(), &image[..]);
+
+    m.eject_disk(1);
+    m.swap_disks();
+    assert!(m.disk(0).is_none());
+    assert_eq!(m.disk(1).unwrap().data(), &image[..]);
+}

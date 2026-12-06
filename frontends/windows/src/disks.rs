@@ -188,6 +188,16 @@ impl DiskDrives {
         self.save_drives(m);
     }
 
+    /// Swap Disks: the disks change drives, each with its file, its name
+    /// and its changes, which stay in memory: nothing is asked or saved.
+    pub fn swap(&mut self, m: &mut Machine) {
+        m.swap_disks();
+        self.paths.swap(0, 1);
+        self.names.swap(0, 1);
+        self.not_saved.swap(0, 1);
+        self.save_drives(m);
+    }
+
     /// Writes the disk to `path`, which becomes its file.
     fn save(&mut self, m: &mut Machine, drive: usize, path: &Path) -> Result<(), Alert> {
         let Some(disk) = m.disk_mut(drive) else {

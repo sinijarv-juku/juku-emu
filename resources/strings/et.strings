@@ -10,6 +10,7 @@
 "Disks" = "Kettad";
 "Insert…" = "Sisesta…";
 "Eject" = "Väljasta";
+"Swap Disks" = "Vaheta kettad";
 "Write Protect" = "Kirjutuskaitse";
 "Save Disk…" = "Salvesta ketas…";
 "New Disk" = "Uus ketas";
@@ -250,6 +251,7 @@
 "&Save Disk…" = "S&alvesta ketas…";
 "&New Disk" = "&Uus ketas";
 "&Eject" = "&Väljasta";
+"&Swap Disks" = "&Vaheta kettad";
 "&Write Protect" = "&Kirjutuskaitse";
 "&Clear Menu" = "&Tühjenda menüü";
 "&Capture Mouse" = "&Haara hiir";

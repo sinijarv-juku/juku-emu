@@ -10,6 +10,7 @@
 "Disks" = "Disks";
 "Insert…" = "Insert…";
 "Eject" = "Eject";
+"Swap Disks" = "Swap Disks";
 "Write Protect" = "Write Protect";
 "Save Disk…" = "Save Disk…";
 "New Disk" = "New Disk";
@@ -250,6 +251,7 @@
 "&Save Disk…" = "&Save Disk…";
 "&New Disk" = "&New Disk";
 "&Eject" = "&Eject";
+"&Swap Disks" = "&Swap Disks";
 "&Write Protect" = "&Write Protect";
 "&Clear Menu" = "&Clear Menu";
 "&Capture Mouse" = "&Capture Mouse";

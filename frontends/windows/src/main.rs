@@ -134,6 +134,7 @@ const ID_CLEAR_RECENT: u16 = 230;
 const ID_SAVE_DISK: u16 = 232; // + drive
 const ID_NEW_DISK: u16 = 234; // + drive
 const ID_DISK_STATUS: u16 = 236; // + drive
+const ID_SWAP_DISKS: u16 = 238;
 const ID_CRT_EFFECTS: u16 = 240;
 const ID_FULL_SCREEN: u16 = 241;
 const ID_ZOOM_IN: u16 = 242;
@@ -324,6 +325,8 @@ fn create_menu_bar() -> Result<HMENU> {
         drive_menus[drive] = menu.0 as isize;
     }
 
+    add_separator(disks)?;
+    add_item(disks, ID_SWAP_DISKS, "Swap Disks", "")?;
     DRIVE_MENUS.set(drive_menus);
     RECENT_MENUS.set(recent_menus);
 
@@ -607,6 +610,8 @@ pub fn update_menu(menu: HMENU) {
     enable(ID_QUICK_LOAD, snapshots::can_quick_load());
     enable(ID_SAVE_QUICK_SAVE_AS, snapshots::can_quick_load());
 
+    enable(ID_SWAP_DISKS, disks.contains(&true));
+
     for drive in 0..DRIVES {
         let id = drive as u16;
         enable(ID_SAVE_DISK + id, disks[drive]);
@@ -839,6 +844,9 @@ pub fn command(hwnd: HWND, id: u16) {
             emu_window::with_emu(|emu| emu.with_disks(|disks, m| disks.toggle_write_protect(m, drive)));
         }
         ID_CLEAR_RECENT => recent_disks::clear(),
+        ID_SWAP_DISKS => {
+            emu_window::with_emu(|emu| emu.with_disks(|disks, m| disks.swap(m)));
+        }
         ID_SAVE_DISK..ID_NEW_DISK if drive(ID_SAVE_DISK) < DRIVES => {
             disks::save_disk(hwnd, drive(ID_SAVE_DISK));
         }

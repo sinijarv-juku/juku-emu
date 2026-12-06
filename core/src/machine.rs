@@ -564,6 +564,26 @@ impl Machine {
         self.sys.insert_disk(drive, Disk::blank());
     }
 
+    /// Swaps the disks in A: and B:, as the user would by hand: each takes
+    /// its contents, its changed flag and its Write Protect to the other
+    /// drive. An empty drive's place is taken too, so a lone disk moves.
+    pub fn swap_disks(&mut self) {
+        let a = self.sys.fdc.drives[0].eject();
+        let b = self.sys.fdc.drives[1].eject();
+        let had = [a.is_some(), b.is_some()];
+
+        for (drive, disk) in [(0, b), (1, a)] {
+            match disk {
+                Some(disk) => {
+                    self.sys.fdc.drives[drive].insert(disk, self.sys.cycles);
+                    self.sys.disk_sound(DriveEvent::Insert { drive: drive as u8, swap: had[drive] });
+                }
+                None if had[drive] => self.sys.disk_sound(DriveEvent::Eject { drive: drive as u8 }),
+                None => {}
+            }
+        }
+    }
+
     pub fn eject_disk(&mut self, drive: usize) -> Option<Disk> {
         let disk = self.sys.fdc.drives[drive & 1].eject();
         if disk.is_some() {

@@ -77,8 +77,9 @@ drag the image onto the window), then type `T` (boot), `D` (from disk) and
 **Disks.** A disk you put in is read into memory, and what programs write
 goes there, not to its file. Disks → Save Disk… writes it to a file; Juku
 asks before a changed disk would be lost. New Disk gives a formatted, empty
-one. Write Protect keeps programs from writing to a disk. Holding Option
-(Mac) or Alt (Windows) as you drop an image puts it in B:.
+one. Write Protect keeps programs from writing to a disk. Swap Disks puts
+the disk in A: in B: and the one in B: in A:, with their changes. Holding
+Option (Mac) or Alt (Windows) as you drop an image puts it in B:.
 
 **Keyboard.** Keys go to the Juku by position, so the Juku's layout is on
 your keyboard's keys: Ü, Õ, Ö and Ä are where `[`, `]`, `;` and `'` are

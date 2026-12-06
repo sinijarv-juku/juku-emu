@@ -197,6 +197,7 @@ extern int32_t          juku_disk_check(size_t len);
 extern int32_t          juku_disk_insert(JukuMachine *m, uint8_t drive, const uint8_t *data, size_t len, bool write_protect);
 extern int32_t          juku_disk_insert_blank(JukuMachine *m, uint8_t drive);   // formatted and empty
 extern void             juku_disk_eject(JukuMachine *m, uint8_t drive);
+extern void             juku_disk_swap(JukuMachine *m);   // A: and B:'s disks change places
 extern bool             juku_disk_dirty(const JukuMachine *m, uint8_t drive);
 extern const uint8_t   *juku_disk_data(const JukuMachine *m, uint8_t drive, size_t *len);
 extern void             juku_disk_clear_dirty(JukuMachine *m, uint8_t drive);

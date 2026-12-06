@@ -28,6 +28,8 @@ enum {
 // go.
 - (void)insertNewDisk:(int)drive;
 - (void)eject:(int)drive;
+- (BOOL)hasAnyDisk;
+- (void)swapDisks;
 // Save Disk…: the save panel, on the disk's own file. YES if it was saved.
 - (BOOL)saveDisk:(int)drive;
 // Asks before the disk in `drive` leaves it, if it is changed: Save…, Don't
@@ -285,6 +287,10 @@ static NSArray<UTType *> *diskImageTypes(void)
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
     for (NSMenuItem *item in [menu itemArray]) {
+        if (![item hasSubmenu]) {
+            continue;
+        }
+
         int drive = (int)[item tag];
         [item setTitle:[self menuTitleForDrive:drive]];
         [item setToolTip:[_urls[drive] path]];
@@ -402,6 +408,28 @@ static NSArray<UTType *> *diskImageTypes(void)
     _urls[drive] = nil;
     _names[drive] = nil;
     _notSaved[drive] = NO;
+    [self saveDrives];
+}
+
+- (BOOL)hasAnyDisk
+{
+    return [self hasDisk:0] || [self hasDisk:1];
+}
+
+// The disks change drives, each with its file, its name and its changes,
+// which stay in memory: nothing is asked or saved.
+- (void)swapDisks
+{
+    juku_disk_swap(_machine);
+    NSURL *url = _urls[0];
+    _urls[0] = _urls[1];
+    _urls[1] = url;
+    NSString *name = _names[0];
+    _names[0] = _names[1];
+    _names[1] = name;
+    BOOL notSaved = _notSaved[0];
+    _notSaved[0] = _notSaved[1];
+    _notSaved[1] = notSaved;
     [self saveDrives];
 }
 

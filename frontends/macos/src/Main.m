@@ -132,6 +132,9 @@ static void createMenubar(DiskDrives *disks)
         [disksMenu setSubmenu:driveMenu forItem:driveItem];
     }
 
+    [disksMenu addItem:[NSMenuItem separatorItem]];
+    addMenuItem(disksMenu, @"Swap Disks", @selector(swapDisks:), @"");
+
     [mainMenu setSubmenu:disksMenu forItem:disksMenuItem];
 
     NSMenuItem *inputMenuItem = [mainMenu addItemWithTitle:@"" action:NULL keyEquivalent:@""];
@@ -370,6 +373,11 @@ static void fatalError(NSString *message)
 - (void)ejectDisk:(NSMenuItem *)sender
 {
     [_disks eject:(int)[sender tag]];
+}
+
+- (void)swapDisks:(id)sender
+{
+    [_disks swapDisks];
 }
 
 - (void)toggleWriteProtect:(NSMenuItem *)sender
@@ -1020,6 +1028,10 @@ static void fatalError(NSString *message)
 
     if ([item action] == @selector(saveDisk:) || [item action] == @selector(ejectDisk:)) {
         return [_disks hasDisk:drive];
+    }
+
+    if ([item action] == @selector(swapDisks:)) {
+        return [_disks hasAnyDisk];
     }
 
     if ([item action] == @selector(toggleWriteProtect:)) {

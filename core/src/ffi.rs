@@ -628,6 +628,16 @@ pub unsafe extern "C" fn juku_disk_eject(m: *mut Machine, drive: u8) {
     unsafe { &mut *m }.eject_disk(drive as usize);
 }
 
+/// Swaps the disks in A: and B: (`Machine::swap_disks`), each with its
+/// changed flag and Write Protect; a lone disk moves to the other drive.
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_disk_swap(m: *mut Machine) {
+    unsafe { &mut *m }.swap_disks();
+}
+
 /// True if the disk in `drive` was written since it was inserted, restored
 /// from a snapshot or marked clean after a save.
 ///
