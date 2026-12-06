@@ -1,0 +1,25 @@
+; A Juku CRT profile: the picture's settings, for the Juku emulator on any
+; platform. Each number is its setting's own, as its slider sets it.
+;
+; Night: the Default profile at home at night (Room At Home at Night), in
+; a lamp's light, darker than the day's: Contrast and Brightness a little
+; down, so the picture is not glaring against the dim room.
+[Profile]
+Format = 1
+Brightness = 0.48
+Contrast = 0.75
+HPosition = 1
+VPosition = 1
+HSize = 1
+VSize = 1
+HLinearity = 1
+VLinearity = 1
+Pincushion = 1
+Scanlines = 0.5
+Glow = 0.085
+Zoom = screen-and-bezel
+RestoreZoom = 0
+Material = satin
+Room = home-night
+RoomLight = 0.34
+GlassReflections = 1

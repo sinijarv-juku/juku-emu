@@ -1,0 +1,26 @@
+; A Juku CRT profile: the picture's settings, for the Juku emulator on any
+; platform. Each number is its setting's own, as its slider sets it.
+;
+; Classroom: the Default profile in the computer class at school (Room At
+; School), whose fluorescent tubes light the room and the glass more than
+; at home: Contrast and Brightness a little up, so the picture stands out
+; from the lit glass as it does at home.
+[Profile]
+Format = 1
+Brightness = 0.53
+Contrast = 1
+HPosition = 1
+VPosition = 1
+HSize = 1
+VSize = 1
+HLinearity = 1
+VLinearity = 1
+Pincushion = 1
+Scanlines = 0.5
+Glow = 0.085
+Zoom = screen-and-bezel
+RestoreZoom = 0
+Material = satin
+Room = school
+RoomLight = 0.34
+GlassReflections = 1

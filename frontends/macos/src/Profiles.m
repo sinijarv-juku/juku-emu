@@ -26,10 +26,12 @@ static NSArray<NSString *> *profileNumberSettings(void)
               kSettingHLinearity, kSettingVLinearity, kSettingPincushion, kSettingScanlines, kSettingGlow, kSettingRoom ];
 }
 
-// The settings a profile sets: every one a file can hold.
+// The settings a profile holds: every one a file can. Zoom is set by
+// choosing it only if it restores Zoom (kSettingRestoreZoom).
 static NSArray<NSString *> *profileSettingKeys(void)
 {
-    return [profileNumberSettings() arrayByAddingObjectsFromArray:@[ kSettingZoom, kSettingMaterial, kSettingEnvironment, kSettingGlassReflections ]];
+    return [profileNumberSettings() arrayByAddingObjectsFromArray:@[ kSettingZoom, kSettingRestoreZoom, kSettingMaterial, kSettingEnvironment,
+                                                                     kSettingGlassReflections ]];
 }
 
 @interface CRTProfile: NSObject
@@ -79,6 +81,7 @@ static JukuProfileValues profileValues(NSDictionary<NSString *, id> *values)
     v.material = (uint32_t)MAX([values[kSettingMaterial] integerValue], 0);
     v.environment = (uint32_t)MAX([values[kSettingEnvironment] integerValue], 0);
     v.glassReflections = [values[kSettingGlassReflections] boolValue];
+    v.restoreZoom = [values[kSettingRestoreZoom] boolValue];
     return v;
 }
 
@@ -96,6 +99,7 @@ static NSDictionary<NSString *, id> *profileDictionary(const JukuProfileValues *
     values[kSettingMaterial] = @((int)v->material);
     values[kSettingEnvironment] = @((int)v->environment);
     values[kSettingGlassReflections] = @(v->glassReflections);
+    values[kSettingRestoreZoom] = @(v->restoreZoom);
     return values;
 }
 
@@ -250,7 +254,7 @@ static NSDictionary<NSString *, id> *currentProfileValues(void)
     for (NSString *key in profileSettingKeys()) {
         if ([key isEqualToString:kSettingZoom] || [key isEqualToString:kSettingEnvironment] || [key isEqualToString:kSettingMaterial]) {
             values[key] = @(settingInteger(key));
-        } else if ([key isEqualToString:kSettingGlassReflections]) {
+        } else if ([key isEqualToString:kSettingGlassReflections] || [key isEqualToString:kSettingRestoreZoom]) {
             values[key] = @(settingBool(key));
         } else {
             values[key] = @(settingDouble(key));
@@ -261,7 +265,8 @@ static NSDictionary<NSString *, id> *currentProfileValues(void)
 }
 
 // The settings differ from `profile`'s: a number by more than its file keeps
-// (six digits), anything else at all.
+// (six digits), anything else at all, but Zoom only if the profile restores
+// it.
 static BOOL profileModified(CRTProfile *profile)
 {
     JukuProfileValues current = profileValues(currentProfileValues());
@@ -269,10 +274,15 @@ static BOOL profileModified(CRTProfile *profile)
     return juku_crt_profile_differs(&current, &values);
 }
 
+// Choosing `profile`: its settings, Zoom only if it restores it.
 static void applyProfile(CRTProfile *profile)
 {
+    BOOL zoom = [[profile values][kSettingRestoreZoom] boolValue];
+
     [[profile values] enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
-        setSetting(key, value);
+        if (zoom || ![key isEqualToString:kSettingZoom]) {
+            setSetting(key, value);
+        }
     }];
     setSetting(kSettingProfile, [profile name]);
 }

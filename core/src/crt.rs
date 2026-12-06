@@ -152,8 +152,7 @@ pub fn uniforms(settings: &CrtSettings, width: f32, height: f32, elapsed: f64, r
     let material = settings.material.min(MATERIAL_COUNT - 1);
     let room = ROOM_MAX * ROOM_LEVEL[environment as usize] * unit(settings.room);
     let background = room * FACE;
-    let drive = (unit(settings.brightness) - 0.5) * 2.0 * BLACK_DRIVE;
-    let white = (1.0 + drive).powf(TUBE_GAMMA);
+    let (black, white) = beam_levels(settings.brightness, settings.contrast);
     let [r, g, b] = PHOSPHOR_COLOUR.map(srgb_to_linear);
     let mut margins = if thumbnail && settings.crt_effects { ZOOM_MARGINS[ZOOM_THUMBNAIL as usize] } else { settings.tube_margins() };
     let mut view = tube_rect(width, height, margins);
@@ -171,7 +170,7 @@ pub fn uniforms(settings: &CrtSettings, width: f32, height: f32, elapsed: f64, r
         view,
         // The core's raster starts at the start of the sync pulses.
         active: [-VISIBLE_START_US * 8.0, -VISIBLE_START_LINES, RASTER_BYTES as f32 * 8.0, RASTER_LINES as f32],
-        phosphor: [r, g, b, settings.contrast * white],
+        phosphor: [r, g, b, white],
         background: [
             BACKGROUND_COLOUR[0] * light[0] * background,
             BACKGROUND_COLOUR[1] * light[1] * background,
@@ -194,7 +193,7 @@ pub fn uniforms(settings: &CrtSettings, width: f32, height: f32, elapsed: f64, r
         vignette: 0.25,
         glass_only: margins.glass_only as u32,
         room,
-        black: drive.max(0.0).powf(TUBE_GAMMA) / white,
+        black,
         environment,
         glass_reflections: settings.glass_reflections as u32,
         material,
@@ -204,6 +203,19 @@ pub fn uniforms(settings: &CrtSettings, width: f32, height: f32, elapsed: f64, r
 /// The raster's move and size for the geometry controls (CRTUniforms'
 /// `raster`), each straight at 1: H-Position moves it right and V-Position
 /// up, as a monitor's controls do, and H-Size and V-Size make it larger.
+/// The light of the beam for black and for white, as shares of white's at
+/// the knobs' defaults (CRTShared.h, kBrightnessDown and the rest). Brightness sets the
+/// control grid's voltage against cutoff, the beam's drive for black, and
+/// Contrast the video amplifier's gain, which white's drive adds to it.
+/// The tube gives out light as the drive above cutoff to the power
+/// kTubeGamma, and none below it.
+fn beam_levels(brightness: f32, contrast: f32) -> (f32, f32) {
+    let light = |drive: f32| drive.max(0.0).powf(TUBE_GAMMA);
+    let knob = (brightness.clamp(0.0, 1.0) - 0.5) * 2.0;
+    let bias = knob * if knob < 0.0 { BRIGHTNESS_DOWN } else { BRIGHTNESS_UP };
+    (light(bias), light(bias + contrast.clamp(CONTRAST_MIN, CONTRAST_MAX)))
+}
+
 fn raster(settings: &CrtSettings) -> [f32; 4] {
     let knob = |v: f32| v.clamp(0.0, 2.0) - 1.0;
     [
@@ -273,6 +285,23 @@ mod tests {
         assert_eq!(thumbnail.glass_only, 0);
         assert!(scene_changed(&thumbnail, &uniforms(&settings, 400.0, 300.0, 10.0, 0.0, false)));
         assert!(!scene_changed(&thumbnail, &uniforms(&CrtSettings { contrast: 1.2, ..settings }, 400.0, 300.0, 0.0, 0.0, true)));
+    }
+
+    #[test]
+    fn the_knobs_go_from_a_dark_tube_to_a_lit_raster() {
+        assert_eq!(beam_levels(0.5, 1.0), (0.0, 1.0));
+        // Brightness down: next to nothing is left of the picture.
+        let (black, white) = beam_levels(0.0, 1.0);
+        assert!(black == 0.0 && white < 0.005);
+        assert!(beam_levels(0.25, 1.0).1 < 0.3);
+        // Up: the raster is lit for black, white brighter than at the defaults.
+        let (black, white) = beam_levels(1.0, 1.0);
+        assert!(black > 0.3 && black < 0.5 && white > 3.0);
+        // Contrast down: a faint picture over the black level.
+        let (black, white) = beam_levels(0.75, 0.0);
+        assert!(white > black && white < black + 0.25);
+        assert_eq!(beam_levels(0.5, 0.0), beam_levels(0.5, CONTRAST_MIN));
+        assert_eq!(beam_levels(0.5, 2.0), beam_levels(0.5, CONTRAST_MAX));
     }
 
     #[test]

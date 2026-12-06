@@ -31,14 +31,15 @@ pub const CRT_ROOM: &str = "CRTRoom"; // the room light, 0–1
 pub const CRT_ENVIRONMENT: &str = "CRTEnvironment"; // the room round the monitor: renderer::ROOM_*
 pub const CRT_GLASS_REFLECTIONS: &str = "CRTGlassReflections"; // the glass mirrors the room in front of the monitor
 pub const CRT_PROFILE: &str = "CRTProfile"; // the CRT profile last chosen or saved, by name (profiles.rs)
+pub const CRT_RESTORE_ZOOM: &str = "CRTRestoreZoom"; // the CRT profile sets Zoom when chosen (profiles.rs)
 /// Show Test Pattern (spec §7.3a): the test pattern in place of the Juku's
 /// picture. It hides the picture, so `bool_setting` and `set_bool_setting`
 /// keep it in memory, never in the file: it lasts until it is turned off or
 /// Juku quits.
 pub const CRT_TEST_PATTERN: &str = "CRTTestPattern";
 pub const CRT_ZOOM: &str = "CRTZoom"; // how much of the monitor shows: 0 the glass alone … 4 all of it
-pub const CRT_BRIGHTNESS: &str = "CRTBlackLevel"; // the beam's black level, 0–1: 0.5 is cutoff
-pub const CRT_CONTRAST: &str = "CRTContrast"; // the picture's gain, 0.5–1.5
+pub const CRT_BRIGHTNESS: &str = "CRTBlackLevel"; // the control grid's voltage, 0–1: 0.5 is cutoff
+pub const CRT_CONTRAST: &str = "CRTContrast"; // the video amplifier's gain, 0.25–1.3: 1 is nominal
 pub const CRT_H_POSITION: &str = "CRTHPosition"; // the raster's place and size, 0–2: left … centered (1) … right (kPositionRange)
 pub const CRT_V_POSITION: &str = "CRTVPosition"; // down … centered (1) … up
 pub const CRT_H_SIZE: &str = "CRTHSize"; // narrower … nominal (1) … wider (kSizeRange)

@@ -65,9 +65,12 @@
 "“%@” is the name of a bundled profile. Choose another name." = "“%@” is the name of a bundled profile. Choose another name.";
 "A profile named “%@” already exists. Replace it?" = "A profile named “%@” already exists. Replace it?";
 "Default" = "Default";
+"Classroom" = "Classroom";
+"Night" = "Night";
 "Raster" = "Raster";
 "Whole Monitor" = "Whole Monitor";
 "Zoom:" = "Zoom:";
+"Restore Zoom with Profile" = "Restore Zoom with Profile";
 "Screen and Badge" = "Screen and Badge";
 "Screen and Bezel" = "Screen and Bezel";
 "Screen" = "Screen";

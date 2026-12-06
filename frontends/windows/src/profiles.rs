@@ -33,9 +33,12 @@ pub use juku::crt::profile::Values;
 pub const EXTENSION: &str = "jukucrt";
 const DEFAULT: &str = "Default";
 
-/// The bundled profiles, by name, Default first (resources/crt-profiles).
-const BUNDLED: [(&str, &str); 2] = [
+/// The bundled profiles, by name, Default first, then the others in name
+/// order, as the Mac lists its bundle's (resources/crt-profiles).
+const BUNDLED: [(&str, &str); 4] = [
     (DEFAULT, include_str!("../../../resources/crt-profiles/Default.jukucrt")),
+    ("Classroom", include_str!("../../../resources/crt-profiles/Classroom.jukucrt")),
+    ("Night", include_str!("../../../resources/crt-profiles/Night.jukucrt")),
     ("Raster", include_str!("../../../resources/crt-profiles/Raster.jukucrt")),
 ];
 
@@ -143,6 +146,7 @@ pub fn current_values() -> Values {
         material: settings::u32_setting(settings::CRT_MATERIAL, d.material),
         environment: settings::u32_setting(settings::CRT_ENVIRONMENT, d.environment),
         glass_reflections: settings::bool_setting(settings::CRT_GLASS_REFLECTIONS, d.glass_reflections),
+        restore_zoom: settings::bool_setting(settings::CRT_RESTORE_ZOOM, d.restore_zoom),
     }
 }
 
@@ -171,27 +175,33 @@ pub fn current() -> (Option<Profile>, Vec<Profile>) {
     (profile, user)
 }
 
-/// The settings differ from `profile`'s.
+/// The settings differ from `profile`'s, Zoom only if it restores it.
 pub fn modified(profile: &Profile) -> bool {
     current_values().differs(&profile.values)
 }
 
-/// Sets every setting of `values`, without saving the file.
+/// Sets the settings of `values`, Zoom only if they restore it, without
+/// saving the file.
 fn set_values(values: &Values) {
     for (setting, &value) in NUMBER_SETTINGS.iter().zip(&values.numbers) {
         settings::set_live(SECTION_SETTINGS, setting, Some(&number_text(value)));
     }
 
-    settings::set_live(SECTION_SETTINGS, settings::CRT_ZOOM, Some(&values.zoom.to_string()));
+    if values.restore_zoom {
+        settings::set_live(SECTION_SETTINGS, settings::CRT_ZOOM, Some(&values.zoom.to_string()));
+    }
+
+    settings::set_live(SECTION_SETTINGS, settings::CRT_RESTORE_ZOOM, Some(if values.restore_zoom { "1" } else { "0" }));
     settings::set_live(SECTION_SETTINGS, settings::CRT_MATERIAL, Some(&values.material.to_string()));
     settings::set_live(SECTION_SETTINGS, settings::CRT_ENVIRONMENT, Some(&values.environment.to_string()));
     settings::set_live(SECTION_SETTINGS, settings::CRT_GLASS_REFLECTIONS, Some(if values.glass_reflections { "1" } else { "0" }));
 }
 
-/// Chooses `profile`: writes all its settings. A change of Zoom shows the
-/// Zoom setting's view, not Real Size's, as the Zoom control does.
+/// Chooses `profile`: writes its settings, Zoom only if it restores it. A
+/// change of Zoom shows the Zoom setting's view, not Real Size's, as the
+/// Zoom control does.
 pub fn apply(profile: &Profile) {
-    if profile.values.zoom != current_values().zoom {
+    if profile.values.restore_zoom && profile.values.zoom != current_values().zoom {
         crate::emu_window::with_emu(|emu| emu.set_real_size(false));
     }
 

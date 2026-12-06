@@ -111,7 +111,7 @@ typedef struct CRTUniforms CRTUniforms;
 struct CRTUniforms {
     simd_float4 view;       // tube area in drawable pixels: x, y, w, h
     simd_float4 active;     // the core's raster inside the canvas: x, y, w, h
-    simd_float4 phosphor;   // linear phosphor colour, w = white: Contrast × what Brightness gives
+    simd_float4 phosphor;   // linear phosphor colour, w = the beam's light for white, as a share of the nominal white's: Brightness and Contrast
     simd_float4 background; // linear colour of the unlit face (room light on the glass)
     simd_float4 frame;      // linear colour of the monitor's plastic: room light × its base colour; w = its reflectance
     simd_float4 raster;     // the raster's move across and down, in its nominal half-sizes, and its size against the nominal: the geometry controls
@@ -124,12 +124,12 @@ struct CRTUniforms {
     float hLinearity;       // the picture's stretch towards its sides, 0 even: (the H-Linearity setting − 1) × kLinearityRange
     float vLinearity;       // and towards its top and bottom, from V-Linearity
     float scanline;         // beam sigma, in raster lines
-    float bloom;            // beam widening with brightness
+    float bloom;            // beam widening with the beam's light
     float glow;             // halo strength
     float vignette;
     unsigned int glassOnly; // Zoom's Tube Only: black outside the glass
     float room;             // the room light, linear, which lights the plastic, the badge and the room
-    float black;            // the beam for black, as a share of white's: the Brightness setting
+    float black;            // the beam's light for black, as a share of the nominal white's: the Brightness setting
     unsigned int environment; // the room round the monitor, the Room setting: kRoomHome, kRoomSchool or kRoomNight
     unsigned int glassReflections; // the glass mirrors the room: the Glass Reflections setting
     unsigned int material;  // the monitor's plastic, the Material setting: kMaterialSatin, kMaterialGlossy or kMaterialMatte
@@ -206,13 +206,22 @@ CRT_CONSTANT float kPhosphorAfterglow = 0.06;
 CRT_CONSTANT simd_float3 kBackgroundColour = { 1.0 / 1.0164, 1.03 / 1.0164, 0.93 / 1.0164 };
 CRT_CONSTANT float kFace = 0.1;
 
-// The Brightness setting is the monitor's brightness knob: it sets the beam's
-// black level. At 0.5 the beam is just cut off for black, as a monitor is set
-// up. Turned up, it is not fully off any more, and the whole raster glows
-// faintly; turned down, white dims. The knob moves the drive by up to
-// kBlackDrive of white's either way, and the tube gives out light as the
-// drive to the power kTubeGamma. Contrast scales the whole picture.
-CRT_CONSTANT float kBlackDrive = 0.25;
+// The monitor's two knobs (DD §3.4, §4). Brightness sets the control
+// grid's voltage, and so the beam's drive for black: at 0.5 it is just at
+// cutoff, as a monitor is set up. Turned down to 0, it moves the drive
+// kBrightnessDown of the nominal white's drive below cutoff, which leaves
+// white with almost no light at the nominal Contrast; turned up to 1,
+// kBrightnessUp above it, where the beam is not off for black any more
+// and the whole raster glows at about two fifths of the nominal white.
+// The nominal white's drive is the tube's modulation voltage, at most 30 V;
+// the knob's real range, which R76 sets, is not known. Contrast is the
+// video amplifier's gain, 1 nominal, from kContrastMin to kContrastMax:
+// white's drive is the black's plus the gain. The tube gives out light as
+// its drive above cutoff to the power kTubeGamma.
+CRT_CONSTANT float kBrightnessDown = 0.9;
+CRT_CONSTANT float kBrightnessUp = 0.7;
+CRT_CONSTANT float kContrastMin = 0.25;
+CRT_CONSTANT float kContrastMax = 1.3;
 CRT_CONSTANT float kTubeGamma = 2.5;
 
 // The room light, at the top of the Room Light setting, as a fraction of full
@@ -302,23 +311,34 @@ CRT_CONSTANT float kScanlineSharp = 0.15;
 CRT_CONSTANT float kRowBow = 1.4;
 CRT_CONSTANT float kColumnBow = 0.2;
 
-// The phosphor's light for a beam of b, as a share of white's: the beam's
-// level up to kKnee, then rising ever more slowly towards 1, as a phosphor
-// saturates. The scanline profile is scaled so that a white field averages
-// about 1, so a sharp line's middle goes well over 1: cut off there, it was
-// flat on top across 59% of each line at the default Scanlines, where
-// photos show white short of clipping (DD §5.1). Smoothly, the line keeps
-// a rounded top, and a bright area's glow is not lost in the cut.
+// The phosphor's light for a beam of b, as a share of the nominal white's:
+// the beam's level up to kKnee, then rising ever more slowly towards 1, as
+// a phosphor saturates. The scanline profile is scaled so that a white
+// field averages about 1, so a sharp line's middle goes well over 1: cut
+// off there, it was flat on top across 59% of each line at Scanlines
+// 0.68, where photos show white short of clipping (DD §5.1).
+// Smoothly, the line keeps a rounded top, and a bright area's glow is not
+// lost in the cut.
 CRT_CONSTANT float kKnee = 0.7;
 
-// Halation: the faceplate's outer surface reflects some of the phosphor's
-// light back onto it, by total internal reflection, 1–2 cm from where it
-// came from, so a bright area glows faintly over a wide surround. It is
-// read from the phosphor's mip level kHalationLevel, whose texels are 16
-// lines (about 1 cm on the tube), in four taps round the point, and is
-// kHalation of the Glow setting.
+// Halation: light from the phosphor that meets the faceplate's polished
+// outer surface beyond the critical angle, 41° for glass of index 1.52, is
+// reflected back whole onto the phosphor, which scatters it again. Through
+// 10 mm of glass it comes back at 2 · 10 mm · tan θ from where it left, so
+// a bright point is ringed by a faint glow from 17 mm outwards, with
+// nothing nearer but the much weaker partial reflection. The phosphor
+// sends out light as cos θ, so the trapped light is spread evenly over
+// sin² θ from 1/1.52² to 1: its two halves come back about kHalationNear
+// and kHalationFar out, in millimeters on the phosphor. Each ring is read
+// in kHalationTaps taps from the phosphor mip level whose texels are about
+// as far apart as the taps, so the rings come out smooth. Over an even
+// field the halation is as bright as the field, and it is added at
+// kHalation of the Glow setting: what the glass's tint and the phosphor
+// let come back is not documented.
 CRT_CONSTANT float kHalation = 0.5;
-CRT_CONSTANT float kHalationLevel = 4.0;
+CRT_CONSTANT float kHalationNear = 23.3;
+CRT_CONSTANT float kHalationFar = 49.0;
+CRT_ENUM(kHalationTaps, 8)
 
 // ---- The monitor's geometry ----------------------------------------------------
 // In the axes and lengths given with kCamera, above.

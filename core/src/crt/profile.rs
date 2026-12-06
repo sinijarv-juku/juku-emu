@@ -23,7 +23,7 @@ pub struct Number {
 /// H-Linearity, V-Linearity, Pincushion, Scanlines, Glow and Room Light.
 pub const NUMBERS: [Number; 12] = [
     Number { key: "Brightness", min: 0.0, max: 1.0 },
-    Number { key: "Contrast", min: 0.5, max: 1.5 },
+    Number { key: "Contrast", min: 0.25, max: 1.3 },
     Number { key: "HPosition", min: 0.0, max: 2.0 },
     Number { key: "VPosition", min: 0.0, max: 2.0 },
     Number { key: "HSize", min: 0.0, max: 2.0 },
@@ -52,25 +52,31 @@ pub struct Values {
     pub material: u32,
     pub environment: u32,
     pub glass_reflections: bool,
+    /// Choosing the profile sets Zoom too. Zoom is always in the file, but
+    /// without this it is left as it is, and does not count as a change.
+    pub restore_zoom: bool,
 }
 
 /// The values the bundled Default profile is read over: its own, should the
 /// file leave one out.
 pub const BASE: Values = Values {
-    numbers: [0.5, 1.02, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.68, 0.085, 0.34],
+    numbers: [0.5, 0.873027, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.085, 0.34],
     zoom: 2,
     material: MATERIAL_SATIN,
     environment: ROOM_HOME,
     glass_reflections: true,
+    restore_zoom: false,
 };
 
 impl Values {
-    /// These settings differ from `other`: a number by more than its file
-    /// keeps (six digits), anything else at all.
+    /// These settings differ from the profile values `other`: a number by
+    /// more than its file keeps (six digits), anything else at all, but
+    /// Zoom only if `other` restores it.
     pub fn differs(&self, other: &Values) -> bool {
         let numbers = self.numbers.iter().zip(&other.numbers).any(|(a, b)| (a - b).abs() > 1e-5 * b.abs().max(1.0));
         numbers
-            || self.zoom != other.zoom
+            || self.restore_zoom != other.restore_zoom
+            || (other.restore_zoom && self.zoom != other.zoom)
             || self.material != other.material
             || self.environment != other.environment
             || self.glass_reflections != other.glass_reflections
@@ -136,6 +142,11 @@ pub fn parse(text: &str, fallback: &Values) -> Option<Values> {
         known = true;
     }
 
+    if let Some(restore) = entry("RestoreZoom").and_then(bool_value) {
+        values.restore_zoom = restore;
+        known = true;
+    }
+
     if let Some(material) = entry("Material").and_then(|v| named(&MATERIALS, v)) {
         values.material = material;
         known = true;
@@ -187,6 +198,7 @@ pub fn file_text(values: &Values) -> String {
         // order.
         if number.key == "RoomLight" {
             text.push_str(&format!("Zoom = {}\n", name_of(&ZOOMS, values.zoom, "screen-and-bezel")));
+            text.push_str(&format!("RestoreZoom = {}\n", values.restore_zoom as u8));
             text.push_str(&format!("Material = {}\n", name_of(&MATERIALS, values.material, "satin")));
             text.push_str(&format!("Room = {}\n", name_of(&ROOMS, values.environment, "home")));
         }
@@ -210,8 +222,21 @@ mod tests {
             material: MATERIAL_MATTE,
             environment: ROOM_NIGHT,
             glass_reflections: false,
+            restore_zoom: true,
         };
         assert_eq!(parse(&file_text(&values), &BASE), Some(values));
+    }
+
+    #[test]
+    fn zoom_counts_only_in_a_profile_that_restores_it() {
+        assert!(!Values { zoom: 0, ..BASE }.differs(&BASE));
+        let restoring = Values { restore_zoom: true, ..BASE };
+        assert!(Values { zoom: 0, ..restoring }.differs(&restoring));
+        assert!(!restoring.differs(&restoring));
+        assert!(restoring.differs(&BASE));
+        let raster = parse(include_str!("../../../resources/crt-profiles/Raster.jukucrt"), &BASE).unwrap();
+        assert!(raster.restore_zoom && raster.zoom == 0);
+        assert!(!parse("[Profile]\nZoom = screen\n", &BASE).unwrap().restore_zoom);
     }
 
     #[test]
@@ -236,6 +261,19 @@ mod tests {
         let text = include_str!("../../../resources/crt-profiles/Default.jukucrt");
         assert_eq!(parse(text, &BASE), Some(BASE));
         assert!(parse(text, &Values { zoom: 0, ..BASE }).is_some_and(|v| !v.differs(&BASE)));
+    }
+
+    #[test]
+    fn the_room_profiles_are_default_in_their_rooms() {
+        let room = |text: &str| parse(text, &BASE).unwrap();
+        let classroom = room(include_str!("../../../resources/crt-profiles/Classroom.jukucrt"));
+        let night = room(include_str!("../../../resources/crt-profiles/Night.jukucrt"));
+        assert_eq!(classroom.environment, ROOM_SCHOOL);
+        assert_eq!(night.environment, ROOM_NIGHT);
+        assert!(classroom.numbers[1] > BASE.numbers[1] && night.numbers[1] < BASE.numbers[1]);
+        assert_eq!(classroom.numbers[2..], BASE.numbers[2..]);
+        assert_eq!(night.numbers[2..], BASE.numbers[2..]);
+        assert!(!classroom.restore_zoom && !night.restore_zoom);
     }
 
     #[test]

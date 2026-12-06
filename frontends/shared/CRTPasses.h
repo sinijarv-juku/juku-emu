@@ -179,13 +179,16 @@ float lineIntensity(CRT_UNIFORMS u, CRT_TEXTURE phosphor, float x, float row, fl
     return min(sum, 1.0);
 }
 
-// The beam at canvas intensity I, as a share of white, with the black level
-// that the Brightness setting gives (u.black): turned up past cutoff, the
-// beam is not off for black any more, and the whole raster glows faintly,
-// lines and all.
+// The beam's light at canvas intensity I, as a share of the nominal
+// white's: from the black level that the Brightness setting gives (u.black)
+// to white's (u.phosphor.w), which Contrast adds to. Turned up past cutoff,
+// the beam is not off for black any more, and the whole raster glows, lines
+// and all; turned down, white goes dark too. The bloom and the phosphor's
+// saturation take the beam's light, so a picture turned up blooms and
+// flattens out.
 float beamLevel(CRT_UNIFORMS u, float I)
 {
-    return u.black + (1.0 - u.black) * I;
+    return u.black + (u.phosphor.w - u.black) * I;
 }
 
 float phosphorLight(float b)
@@ -528,7 +531,7 @@ float3 faceLight(CRT_UNIFORMS u, CRT_TEXTURE phosphor, float2 foot, float2 n, fl
         }
 
         float shade = mix(kRim, 1.0, smoothstep(0.0, kRimWidth, a / kUnit));
-        sum += 0.1 * (u.phosphor.rgb * u.phosphor.w * beamLevel(u, min(I, 1.0)) + u.background.rgb * shade);
+        sum += 0.1 * (u.phosphor.rgb * beamLevel(u, min(I, 1.0)) + u.background.rgb * shade);
     }
 
     return sum;
@@ -1624,7 +1627,7 @@ float4 crtPass(CRT_UNIFORMS u, CRT_TEXTURE phosphor, CRT_TEXTURE still, CRT_TEXT
         CRT_UNROLL
         for (int i = 0; i < 2; i++) {
             float row = base + i;
-            float I = beamLevel(u, lineIntensity(u, phosphor, c.x, row, u.afterglow, 0.3, 0.5 * u.bloom));
+            float I = beamLevel(u, lineIntensity(u, phosphor, c.x, row, u.afterglow, 0.3, 0.5 * u.bloom * u.phosphor.w));
             float d = c.y - (row + 0.5);
             float sigma = u.scanline * (1.0 + u.bloom * I);
             lit += I * exp(-d * d / (2.0 * sigma * sigma));
@@ -1635,7 +1638,9 @@ float4 crtPass(CRT_UNIFORMS u, CRT_TEXTURE phosphor, CRT_TEXTURE still, CRT_TEXT
         float norm = 1.0 / (u.scanline * 2.5066);   // flat field ≈ 1 after the profile
         float beam = mix(flatField, lit * norm, scan);
 
-        // Halo: a soft blur of the phosphor (binomial weights, bilinear taps).
+        // Halo: the beam spot's faint skirt round its core, a blur of the
+        // phosphor over about a pixel and a line (binomial weights,
+        // bilinear taps).
         float halo = 0.0;
         CRT_TABLE float hw[3] = { 1.0, 2.0, 1.0 };
 
@@ -1644,27 +1649,35 @@ float4 crtPass(CRT_UNIFORMS u, CRT_TEXTURE phosphor, CRT_TEXTURE still, CRT_TEXT
             CRT_UNROLL
             for (int x = -1; x <= 1; x++) {
                 float w = hw[x + 1] * hw[y + 1];
-                halo += w * phosphorAt(u, phosphor, c + float2(x * 2.5, y * 1.5), u.afterglow);
+                halo += w * phosphorAt(u, phosphor, c + float2(x, y), u.afterglow);
             }
         }
 
         beam += u.glow * beamLevel(u, halo / 16.0);
 
-        // Halation, from a coarse mip level of the phosphor.
-        float2 spread = 0.7 * exp2(kHalationLevel) / u.canvas;
-        CRT_TABLE float2 taps[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
+        // Halation: two rings of taps round the point, kHalationNear and
+        // kHalationFar out on the phosphor, the second turned by half a tap.
+        float2 perMm = 1.0 / (2.0 * kRasterScale * kUnit * float2(kRasterAspect, 1.0));    // canvas uv per millimeter
+        float linesPerMm = perMm.y * u.canvas.y;
         float wide = 0.0;
 
         CRT_UNROLL
-        for (int t = 0; t < 4; t++) {
-            float2 v = CRT_SAMPLE(phosphor, mipClamp, c / u.canvas + taps[t] * spread, kHalationLevel).rg;
-            wide += 0.25 * max(v.r, u.afterglow * v.g);
+        for (int ring = 0; ring < 2; ring++) {
+            float radius = ring == 0 ? kHalationNear : kHalationFar;
+            float lod = log2(6.2831853 * radius / float(kHalationTaps) * linesPerMm);
+
+            CRT_UNROLL
+            for (int t = 0; t < int(kHalationTaps); t++) {
+                float angle = 6.2831853 * (float(t) + 0.5 * float(ring)) / float(kHalationTaps);
+                float2 v = CRT_SAMPLE(phosphor, mipClamp, c / u.canvas + radius * perMm * float2(cos(angle), sin(angle)), lod).rg;
+                wide += max(v.r, u.afterglow * v.g) / float(2 * kHalationTaps);
+            }
         }
 
-        beam = phosphorLight(beam + u.glow * kHalation * wide);
+        beam = phosphorLight(beam + u.glow * kHalation * beamLevel(u, wide));
 
         float vignette = 1.0 - u.vignette * dot(cc, cc) * 0.5;
-        rgb += mask * u.phosphor.rgb * beam * u.phosphor.w * vignette;
+        rgb += mask * u.phosphor.rgb * beam * vignette;
         result = float4(dither(rgb, position), 1.0);
     }
 
@@ -1726,7 +1739,7 @@ float4 flatPass(CRT_UNIFORMS u, CRT_TEXTURE beam, float2 position)
         float2 range = 0.5 - 0.5 / scale;
         float2 f = (centre - clamp(centre, -range, range)) * scale + 0.5;
         float I = beamLevel(u, CRT_SAMPLE(beam, linearClamp, (floor(texel) + f) / u.canvas, 0.0).r);
-        result = float4(u.phosphor.rgb * I * u.phosphor.w, 1.0);
+        result = float4(u.phosphor.rgb * I, 1.0);
     }
 
     return result;

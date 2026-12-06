@@ -121,7 +121,7 @@ const ROOM_CHOICES: [(&str, u32); 3] = [("At Home", ROOM_HOME), ("At Home at Nig
 /// The CRT settings that apply only with CRT Effects on: the profile and
 /// what frames the picture, as on the Mac. The sliders stay on.
 fn needs_crt(control: Control) -> bool {
-    matches!(control, Control::Profile | Control::Choice(..) | Control::Check(CRT_GLASS_REFLECTIONS, ..))
+    matches!(control, Control::Profile | Control::Choice(..) | Control::Check(CRT_GLASS_REFLECTIONS | CRT_RESTORE_ZOOM, ..))
 }
 
 const KEY_CLICK_NOTE: &str = "This ROM's key click cannot be changed.";
@@ -130,7 +130,7 @@ const SPREAD_NOTE: &str = "The two drives sat side by side in the disk unit unde
 // The rows of SettingsWindow.m's panes, in its order, with Windows' own at
 // the end of General. The Display pane's paired sliders are a row each, the
 // second beside the first (`place`).
-const ROWS: [Row; 46] = [
+const ROWS: [Row; 47] = [
     Row { pane: GENERAL, label: Some("Mouse Speed:"), control: Control::Slider(MOUSE_SENSITIVITY, 0.1, 2.0), extra: 0 },
     Row { pane: GENERAL, label: Some("Language:"), control: Control::Language, extra: 12 },
     Row { pane: GENERAL, label: None, control: Control::Note("Takes effect the next time Juku opens."), extra: -4 },
@@ -146,7 +146,7 @@ const ROWS: [Row; 46] = [
     Row { pane: DISPLAY, label: None, control: Control::ProfileButtons, extra: 0 },
     Row { pane: DISPLAY, label: None, control: Control::Separator, extra: 4 },
     Row { pane: DISPLAY, label: Some("Brightness:"), control: Control::Slider(CRT_BRIGHTNESS, 0.0, 1.0), extra: 4 },
-    Row { pane: DISPLAY, label: Some("Contrast:"), control: Control::Slider(CRT_CONTRAST, 0.5, 1.5), extra: 0 },
+    Row { pane: DISPLAY, label: Some("Contrast:"), control: Control::Slider(CRT_CONTRAST, 0.25, 1.3), extra: 0 },
     Row { pane: DISPLAY, label: Some("H-Position:"), control: Control::Slider(CRT_H_POSITION, 0.0, 2.0), extra: 0 },
     Row { pane: DISPLAY, label: Some("V-Position:"), control: Control::Slider(CRT_V_POSITION, 0.0, 2.0), extra: 0 },
     Row { pane: DISPLAY, label: Some("H-Size:"), control: Control::Slider(CRT_H_SIZE, 0.0, 2.0), extra: 0 },
@@ -160,6 +160,7 @@ const ROWS: [Row; 46] = [
     Row { pane: DISPLAY, label: Some("Glow:"), control: Control::Slider(CRT_GLOW, 0.0, 0.4), extra: 0 },
     Row { pane: DISPLAY, label: None, control: Control::Separator, extra: 4 },
     Row { pane: DISPLAY, label: Some("Zoom:"), control: Control::Choice(CRT_ZOOM, &ZOOM_CHOICES), extra: 4 },
+    Row { pane: DISPLAY, label: None, control: Control::Check(CRT_RESTORE_ZOOM, "Restore Zoom with Profile", false), extra: 0 },
     Row { pane: DISPLAY, label: Some("Material:"), control: Control::Choice(CRT_MATERIAL, &MATERIAL_CHOICES), extra: 0 },
     Row { pane: DISPLAY, label: Some("Room:"), control: Control::Choice(CRT_ENVIRONMENT, &ROOM_CHOICES), extra: 0 },
     Row { pane: DISPLAY, label: Some("Room Light:"), control: Control::Slider(CRT_ROOM, 0.0, 1.0), extra: 0 },
@@ -254,6 +255,7 @@ fn default_check(key: &str, default: bool) -> bool {
 
     match key {
         CRT_GLASS_REFLECTIONS => d.glass_reflections,
+        CRT_RESTORE_ZOOM => d.restore_zoom,
         _ => default,
     }
 }

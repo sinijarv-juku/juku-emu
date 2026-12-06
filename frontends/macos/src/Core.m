@@ -163,6 +163,7 @@ typedef struct {
     uint32_t material;
     uint32_t environment;
     bool     glassReflections;
+    bool     restoreZoom;       // choosing the profile sets Zoom too
 } JukuProfileValues;
 
 extern TubeMargins      juku_crt_margins(uint32_t zoom, bool crt_effects);   // none with CRT Effects off

@@ -65,9 +65,12 @@
 "“%@” is the name of a bundled profile. Choose another name." = "„%@“ on kaasasoleva profiili nimi. Vali teine nimi.";
 "A profile named “%@” already exists. Replace it?" = "Profiil nimega „%@“ on juba olemas. Kas asendada?";
 "Default" = "Vaikimisi";
+"Classroom" = "Arvutiklass";
+"Night" = "Öö";
 "Raster" = "Raster";
 "Whole Monitor" = "Kogu monitor";
 "Zoom:" = "Suurendus:";
+"Restore Zoom with Profile" = "Profiil taastab suurenduse";
 "Screen and Badge" = "Ekraan ja silt";
 "Screen and Bezel" = "Ekraan ja raam";
 "Screen" = "Ekraan";

@@ -33,6 +33,7 @@
     NSPopUpButton *_material;
     NSTextField *_materialLabel;
     NSPopUpButton *_environment;
+    NSButton *_restoreZoom;
     NSButton *_glassReflections;
     NSButton *_testPattern;
     NSTextField *_environmentLabel;
@@ -248,6 +249,7 @@ static NSView *paneView(NSGridView *grid)
     [_environment setTarget:self];
     [_environment setAction:@selector(environmentChanged:)];
     _environmentLabel = formLabel(@"Room:");
+    _restoreZoom = [NSButton checkboxWithTitle:localized(@"Restore Zoom with Profile") target:self action:@selector(restoreZoomChanged:)];
     _glassReflections = [NSButton checkboxWithTitle:localized(@"Reflections on the Glass") target:self action:@selector(glassReflectionsChanged:)];
     _testPattern = [NSButton checkboxWithTitle:localized(@"Show Test Pattern") target:self action:@selector(testPatternChanged:)];
     // The CRT profile (Profiles.m): the pop-up chooses one, its items made
@@ -283,6 +285,7 @@ static NSView *paneView(NSGridView *grid)
         @[formLabel(@"Scanlines:"), _sliders[kSettingScanlines], formLabel(@"Glow:"), _sliders[kSettingGlow]],
         @[formSeparator(), none, none, none],
         @[_zoomLabel, _zoom, none, none],
+        @[none, _restoreZoom, none, none],
         @[_materialLabel, _material, none, none],
         @[_environmentLabel, _environment, none, none],
         @[formLabel(@"Room Light:"), _sliders[kSettingRoom], none, none],
@@ -348,7 +351,7 @@ static NSView *paneView(NSGridView *grid)
 {
     _sliders = @{
         kSettingBrightness: [self pairedSliderFor:kSettingBrightness min:0.0 max:1.0],
-        kSettingContrast: [self pairedSliderFor:kSettingContrast min:0.5 max:1.5],
+        kSettingContrast: [self pairedSliderFor:kSettingContrast min:0.25 max:1.3],
         kSettingHPosition: [self pairedSliderFor:kSettingHPosition min:0.0 max:2.0],
         kSettingVPosition: [self pairedSliderFor:kSettingVPosition min:0.0 max:2.0],
         kSettingHSize: [self pairedSliderFor:kSettingHSize min:0.0 max:2.0],
@@ -501,6 +504,8 @@ static NSView *paneView(NSGridView *grid)
     [_environment selectItemWithTag:MIN(MAX(settingInteger(kSettingEnvironment), 0), kRoomCount - 1)];
     [_environment setEnabled:crt];
     [_environmentLabel setTextColor:crt ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_restoreZoom setState:settingBool(kSettingRestoreZoom) ? NSControlStateValueOn : NSControlStateValueOff];
+    [_restoreZoom setEnabled:crt];
     [_glassReflections setState:settingBool(kSettingGlassReflections) ? NSControlStateValueOn : NSControlStateValueOff];
     [_glassReflections setEnabled:crt];
     [_testPattern setState:testPatternShown() ? NSControlStateValueOn : NSControlStateValueOff];
@@ -554,6 +559,11 @@ static NSView *paneView(NSGridView *grid)
 - (void)zoomChanged:(NSPopUpButton *)sender
 {
     setSetting(kSettingZoom, @([sender indexOfSelectedItem]));
+}
+
+- (void)restoreZoomChanged:(NSButton *)sender
+{
+    setSetting(kSettingRestoreZoom, @([sender state] == NSControlStateValueOn));
 }
 
 - (void)testPatternChanged:(NSButton *)sender
