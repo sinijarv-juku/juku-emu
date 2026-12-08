@@ -107,3 +107,39 @@ pub fn save_file(owner: HWND, title: &str, filter: &Filter, extension: &str, fol
 
     result(&dialog.into())
 }
+
+/// A file to save as in one of several formats, `filters` with the
+/// extension of each in `extensions`, proposed as `name` in the first; the
+/// dialog's file type list is the choice of format, and the name takes the
+/// extension of the type chosen. Returns the file and the place of its
+/// format in `filters`, or None if the user cancels.
+pub fn save_file_as(owner: HWND, title: &str, filters: &[Filter], extensions: &[&str], name: &str) -> Option<(PathBuf, usize)> {
+    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    let names: Vec<HSTRING> = filters.iter().map(|f| HSTRING::from(localized(f.name))).collect();
+    let specs: Vec<HSTRING> = filters.iter().map(|f| HSTRING::from(f.spec)).collect();
+    let types: Vec<COMDLG_FILTERSPEC> =
+        names.iter().zip(&specs).map(|(n, s)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(s.as_ptr()) }).collect();
+
+    unsafe {
+        dialog.SetFileTypes(&types).ok()?;
+        dialog.SetFileTypeIndex(1).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(localized(title).trim_end_matches('…')));
+        dialog.SetDefaultExtension(&HSTRING::from(*extensions.first()?)).ok()?;
+        dialog.SetFileName(&HSTRING::from(name)).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+    }
+
+    let index = (unsafe { dialog.GetFileTypeIndex() }.ok()? as usize).saturating_sub(1).min(filters.len() - 1);
+    let mut path = result(&dialog.into())?;
+
+    // The extension of the format chosen, after whatever else was typed.
+    if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case(extensions[index])) {
+        let mut named = path.into_os_string();
+        named.push(".");
+        named.push(extensions[index]);
+        path = PathBuf::from(named);
+    }
+
+    Some((path, index))
+}

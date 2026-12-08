@@ -133,7 +133,7 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
 
 ## Tests and disk images
 
-- The disk, drive sound, mouse, RAM disk, ZOO and RDEM tests boot from `jukprog1.juk` and
+- The disk, drive sound, mouse, RAM disk, printer, ZOO and RDEM tests boot from `jukprog1.juk` and
   `jukgame1.juk`, and the JBASIC test needs `jbasic11.bin`. These files are
   not in the repository. `JUKU_TEST_DISKS` names the directory holding them, and the
   tests are skipped when it is not set.
@@ -190,10 +190,12 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
   dotfile needs its own exception. `.cargo/config.toml` sets only the target
   directory: the build flags stay in `build.sh` and `build.cmd`, since they
   depend on the mode and would otherwise apply to `cargo test` too.
-- **The keyboard picture is the core's.** `core/src/keyboard/drawing.rs`
-  draws the Keyboard window as drawing commands that the front-ends only
-  replay (spec §6.4); change the look there, not in a front-end.
-  `glyphs.rs` is made by `tools/keycap_glyphs.py`: run it again after
+- **The keyboard and printer pictures are the core's.**
+  `core/src/keyboard/drawing.rs` draws the Keyboard window, and
+  `core/src/printer/drawing.rs` the printer in the Printer window, as
+  drawing commands that the front-ends only replay (spec §6.4, §6.10);
+  change the look there, not in a front-end.
+  The keyboard's lettering, `core/src/keyboard/glyphs.rs`, is made by `tools/keycap_glyphs.py`: run it again after
   changing a legend (docs/Development.md), never edit it.
 - **The CRT display's host side is the core's.** `core/src/crt.rs`
   works out the uniforms of a draw, the Zoom setting's margins, the

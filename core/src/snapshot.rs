@@ -11,16 +11,19 @@
 //! without looking inside. All numbers are little-endian, so a file is the
 //! same on every platform.
 
+use crate::deflate::{self, adler32};
 use crate::lz;
 use crate::video::Frame;
 
-/// Format version written into the `SNAP` section, the only one read.
-/// Version 5 is a file of its own. Version 4 had the same sections in a
-/// PNG, in private chunks after the picture; version 3 compressed the disks
-/// only, version 2 nothing, and version 1 also had the active picture
-/// (`FRAM`) in place of the beam's raster (`RAST`). Only version 4 was
-/// released.
-pub const VERSION: u32 = 5;
+/// Format version written into the `SNAP` section. Version 6 added PPI
+/// handshake state and the printer. Version 5, release 0.6.0's, is read
+/// too: it differs only in what version 6 added. Version 4 had the same
+/// sections in a PNG, in private chunks after the picture; version 3
+/// compressed the disks only, version 2 nothing, and version 1 also had
+/// the active picture (`FRAM`) in place of the beam's raster (`RAST`).
+pub const VERSION: u32 = 6;
+/// The oldest version read.
+pub const OLDEST_VERSION: u32 = 5;
 
 /// The first bytes of a snapshot file. As in PNG's signature, the byte
 /// with its top bit set, CR LF, Ctrl-Z and LF catch a file mangled by a
@@ -63,19 +66,6 @@ fn crc32(parts: &[&[u8]]) -> u32 {
         }
     }
     !crc
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for chunk in data.chunks(5552) {
-        for &x in chunk {
-            a += x as u32;
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-    }
-    b << 16 | a
 }
 
 /// A PNG chunk: big-endian length, type, data, CRC.
@@ -218,7 +208,7 @@ impl<'a> Sections<'a> {
         let version = u32::from_le_bytes(head[..4].try_into().unwrap());
         match version {
             0 => Err(SnapshotError::Damaged),
-            v if v < VERSION => Err(SnapshotError::Old),
+            v if v < OLDEST_VERSION => Err(SnapshotError::Old),
             v if v > VERSION => Err(SnapshotError::Version),
             _ => Ok(Sections { list }),
         }
@@ -266,7 +256,21 @@ pub fn frame_png(frame: &Frame) -> Vec<u8> {
         raw.push(0); // filter: none
         raw.extend_from_slice(frame.active_line(y));
     }
-    // zlib stream of stored deflate blocks.
+    png(bpl as u32 * 8, lines as u32, 1, &stored(&raw))
+}
+
+/// An 8-bit greyscale PNG of `pixels`, `width` to a row.
+pub fn grey_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((width as usize + 1) * height as usize);
+    for row in pixels.chunks_exact(width as usize).take(height as usize) {
+        raw.push(0); // filter: none
+        raw.extend_from_slice(row);
+    }
+    png(width, height, 8, &deflate::zlib(&raw))
+}
+
+/// `raw` as a zlib stream of stored deflate blocks: quick, for thumbnails.
+fn stored(raw: &[u8]) -> Vec<u8> {
     let mut z = vec![0x78, 0x01];
     let blocks: Vec<&[u8]> = raw.chunks(0xFFFF).collect();
     for (i, block) in blocks.iter().enumerate() {
@@ -276,15 +280,20 @@ pub fn frame_png(frame: &Frame) -> Vec<u8> {
         z.extend_from_slice(&(!len).to_le_bytes());
         z.extend_from_slice(block);
     }
-    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    z.extend_from_slice(&adler32(raw).to_be_bytes());
+    z
+}
 
+/// A greyscale PNG of `z`, the zlib stream of its rows, each after a filter
+/// byte.
+fn png(width: u32, height: u32, depth: u8, z: &[u8]) -> Vec<u8> {
     let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&(bpl as u32 * 8).to_be_bytes());
-    ihdr.extend_from_slice(&(lines as u32).to_be_bytes());
-    ihdr.extend_from_slice(&[1, 0, 0, 0, 0]); // 1-bit greyscale
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[depth, 0, 0, 0, 0]); // greyscale
     let mut out = PNG_SIGNATURE.to_vec();
     put_chunk(&mut out, *b"IHDR", &ihdr);
-    put_chunk(&mut out, *b"IDAT", &z);
+    put_chunk(&mut out, *b"IDAT", z);
     put_chunk(&mut out, IEND, &[]);
     out
 }
@@ -505,7 +514,7 @@ mod tests {
         w.section(*b"meta", b"hello");
         let file = w.finish();
         assert_eq!(file[..SIGNATURE.len()], SIGNATURE);
-        assert_eq!(file[SIGNATURE.len()..][..12], [b'S', b'N', b'A', b'P', 4, 0, 0, 0, 5, 0, 0, 0]);
+        assert_eq!(file[SIGNATURE.len()..][..12], [b'S', b'N', b'A', b'P', 4, 0, 0, 0, 6, 0, 0, 0]);
         assert_eq!(file[file.len() - 12..file.len() - 4], [b'E', b'N', b'D', b' ', 0, 0, 0, 0]);
         let s = Sections::parse(&file).unwrap();
         assert_eq!(s.get(b"meta"), Some(&b"hello"[..]));
@@ -551,8 +560,11 @@ mod tests {
         w.section(*b"SNAP", &(VERSION + 1).to_le_bytes());
         assert_eq!(Sections::parse(&w.finish()).err(), Some(SnapshotError::Version));
         let mut w = SnapshotWriter::new();
-        w.section(*b"SNAP", &(VERSION - 1).to_le_bytes());
+        w.section(*b"SNAP", &(OLDEST_VERSION - 1).to_le_bytes());
         assert_eq!(Sections::parse(&w.finish()).err(), Some(SnapshotError::Old));
+        let mut w = SnapshotWriter::new();
+        w.section(*b"SNAP", &OLDEST_VERSION.to_le_bytes());
+        assert!(Sections::parse(&w.finish()).is_ok());
         let mut w = SnapshotWriter::new();
         w.section(*b"SNAP", &VERSION.to_le_bytes());
         w.section(*b"DATA", &[]);

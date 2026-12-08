@@ -18,6 +18,7 @@ use crate::renderer::{CrtSettings, ZOOM_LEVELS};
 pub const SECTION_SETTINGS: &str = "Settings";
 pub const SECTION_WINDOW: &str = "Window";
 pub const SECTION_KEYBOARD_WINDOW: &str = "KeyboardWindow"; // its Frame, as the Window section's
+pub const SECTION_PRINTER_WINDOW: &str = "PrinterWindow"; // its Frame, as the Window section's
 pub const SECTION_DRIVES: &str = "Drives";
 pub const SECTION_RECENT_DISKS: &str = "RecentDisks";
 
@@ -52,6 +53,8 @@ pub const DRIVE_SOUNDS: &str = "DriveSounds"; // floppy drive sounds on/off
 pub const DRIVE_SOUNDS_VOLUME: &str = "DriveSoundsVolume"; // 0–2, 1 = the recordings' level halved
 pub const DRIVE_SOUNDS_SPREAD: &str = "DriveSoundsSpread"; // 0–1: how far apart A: and B: are heard
 pub const DRIVE_IDLE_MUTE: &str = "DriveIdleMute"; // the motor fades out 10 s after the last disk command
+pub const PRINTER_SOUNDS: &str = "PrinterSounds"; // the printer's sounds on/off
+pub const PRINTER_SOUNDS_VOLUME: &str = "PrinterSoundsVolume"; // 0–2, 1 = the recording's level halved
 pub const T32_FAST_CLOCK: &str = "T32FastClock"; // timer T3.2 at 1.23 MHz instead of the frame rate
 pub const RAM_DISK: &str = "RAMDiskCard"; // the RAM disk card, EKDOS's drive C:, is plugged in
 pub const SYSTEM_ROM: &str = "SystemROM"; // bundled ROM name or file path (roms.rs)
@@ -294,12 +297,14 @@ pub fn debugger_port() -> Option<u16> {
     get(SECTION_SETTINGS, DEBUGGER_PORT).map_or(Some(DEFAULT_DEBUGGER_PORT), |v| v.parse().ok().filter(|&p| p > 0))
 }
 
-/// Hands the drive sounds' settings to the machine (spec §4.5).
-pub fn apply_drive_sounds(m: &mut juku::Machine) {
+/// Hands the drive and printer sounds' settings to the machine (spec §4.5).
+pub fn apply_sounds(m: &mut juku::Machine) {
     m.set_drive_sounds(bool_setting(DRIVE_SOUNDS, true));
     m.set_drive_sounds_volume(f32_setting(DRIVE_SOUNDS_VOLUME, 1.0));
     m.set_drive_sounds_spread(f32_setting(DRIVE_SOUNDS_SPREAD, juku::drive_sound::SPREAD));
     m.set_drive_idle_mute(bool_setting(DRIVE_IDLE_MUTE, false));
+    m.set_printer_sounds(bool_setting(PRINTER_SOUNDS, true));
+    m.set_printer_sounds_volume(f32_setting(PRINTER_SOUNDS_VOLUME, 1.0));
 }
 
 /// Plugs the RAM disk card in or takes it out as the setting says (MD

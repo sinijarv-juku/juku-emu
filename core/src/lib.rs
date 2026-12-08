@@ -11,6 +11,7 @@ pub mod badge;
 pub mod cpu;
 pub mod crt;
 pub mod debug;
+pub mod deflate;
 pub mod dev;
 pub mod drive_sound;
 pub mod expansion;
@@ -20,6 +21,7 @@ pub mod keyboard;
 pub mod lz;
 pub mod machine;
 pub mod mouse;
+pub mod printer;
 pub mod snapshot;
 pub mod video;
 

@@ -33,6 +33,9 @@
 //! as the text plus `padding` but at least as wide as it is high, with the
 //! text in `text` centered in it. A text wider than `max_width` less
 //! `padding` is set smaller to fit.
+//!
+//! The printer window's picture (`printer::drawing`) is made of the same
+//! commands, written with this module's [`Picture`].
 
 use super::glyphs::{CAP_HEIGHT, GLYPHS, Glyph};
 use super::layout::{BADGE_WIDTH, BADGE_X, KEYCAPS, Keycap, LEFT, Legend, RIGHT, ROWS};
@@ -157,13 +160,13 @@ pub enum Op {
 /// front-end keeps between draws, so drawing allocates nothing. `len`
 /// counts every byte of the picture, also those that did not fit, so that a
 /// front-end whose buffer is too short learns how long to make it.
-struct Picture<'a> {
+pub(crate) struct Picture<'a> {
     out: &'a mut [u8],
-    len: usize,
+    pub(crate) len: usize,
 }
 
 impl<'a> Picture<'a> {
-    fn new(out: &'a mut [u8]) -> Picture<'a> {
+    pub(crate) fn new(out: &'a mut [u8]) -> Picture<'a> {
         Picture { out, len: 0 }
     }
 
@@ -197,43 +200,43 @@ impl<'a> Picture<'a> {
         }
     }
 
-    fn background(&mut self, color: u32) {
+    pub(crate) fn background(&mut self, color: u32) {
         self.op(op::BACKGROUND, &[]);
         self.color(color);
     }
 
-    fn move_to(&mut self, x: f32, y: f32) {
+    pub(crate) fn move_to(&mut self, x: f32, y: f32) {
         self.op(op::MOVE, &[x, y]);
     }
 
-    fn line_to(&mut self, x: f32, y: f32) {
+    pub(crate) fn line_to(&mut self, x: f32, y: f32) {
         self.op(op::LINE, &[x, y]);
     }
 
-    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+    pub(crate) fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
         self.op(op::CUBIC, &[c1x, c1y, c2x, c2y, x, y]);
     }
 
-    fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.op(op::CLOSE, &[]);
     }
 
-    fn fill(&mut self, color: u32) {
+    pub(crate) fn fill(&mut self, color: u32) {
         self.op(op::FILL, &[]);
         self.color(color);
     }
 
-    fn linear(&mut self, from: (f32, f32), to: (f32, f32), stops: &[(f32, u32)]) {
+    pub(crate) fn linear(&mut self, from: (f32, f32), to: (f32, f32), stops: &[(f32, u32)]) {
         self.op(op::LINEAR, &[from.0, from.1, to.0, to.1]);
         self.stops(stops);
     }
 
-    fn radial(&mut self, center: (f32, f32), radius: f32, stops: &[(f32, u32)]) {
+    pub(crate) fn radial(&mut self, center: (f32, f32), radius: f32, stops: &[(f32, u32)]) {
         self.op(op::RADIAL, &[center.0, center.1, radius]);
         self.stops(stops);
     }
 
-    fn stroke(&mut self, width: f32, color: u32) {
+    pub(crate) fn stroke(&mut self, width: f32, color: u32) {
         self.op(op::STROKE, &[width]);
         self.color(color);
     }
@@ -251,7 +254,7 @@ impl<'a> Picture<'a> {
     }
 
     /// A rectangle with rounded corners, as a closed subpath.
-    fn rounded_rect(&mut self, r: Rect, radius: f32) {
+    pub(crate) fn rounded_rect(&mut self, r: Rect, radius: f32) {
         let k = radius * (1.0 - 0.552_284_8); // control points of a quarter circle
         let (x0, y0, x1, y1) = (r.x, r.y, r.max_x(), r.max_y());
         self.move_to(x0 + radius, y0);
@@ -266,7 +269,7 @@ impl<'a> Picture<'a> {
         self.close();
     }
 
-    fn circle(&mut self, cx: f32, cy: f32, r: f32) {
+    pub(crate) fn circle(&mut self, cx: f32, cy: f32, r: f32) {
         self.rounded_rect(Rect { x: cx - r, y: cy - r, w: 2.0 * r, h: 2.0 * r }, r);
     }
 }

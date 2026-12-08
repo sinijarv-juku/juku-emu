@@ -108,6 +108,9 @@
 "Drive Separation:" = "Ketaste eraldus:";
 "The two drives sat side by side in the disk unit under the monitor, A: on the left. The default places them as heard from in front of the monitor." = "Kaks kettaseadet asusid kõrvuti monitori all olevas kettaplokis, A: vasakul. Vaikimisi kõlavad need nii, nagu monitori ees istuja neid kuuleks.";
 "Fade Out the Motor When Idle for 10 s" = "Vaigista mootori heli peale 10 s jõudeolekut";
+"Printer:" = "Printer:";
+"Printer Sounds" = "Printeri helid";
+"Printer Volume:" = "Printeri helitugevus:";
 "Keyboard" = "Klaviatuur";
 "Juku E5101 keyboard" = "Juku E5101 klaviatuur";
 "Click a key to press it. SHIFT and CTRL stay down until the next key." = "Klahvi vajutamiseks klõpsa sellel. SHIFT ja CTRL jäävad alla järgmise klahvini.";
@@ -188,6 +191,22 @@
 "The snapshot could not be saved as “%@”." = "Hetktõmmist ei saanud salvestada nimega „%@“.";
 "Cancel" = "Tühista";
 "Disk %@.juk" = "Ketas %@.juk";
+"Printer" = "Printer";
+"Printed pages come here." = "Prinditud lehed tulevad siia.";
+"Page %ld" = "Leht %ld";
+"Eject Sheet" = "Väljasta leht";
+"Export…" = "Ekspordi…";
+"Export All…" = "Ekspordi kõik…";
+"Remove" = "Eemalda";
+"PNG, 300 dpi" = "PNG, 300 dpi";
+"Format:" = "Vorming:";
+"Printout" = "Väljatrükk";
+"The pages could not be saved as “%@”." = "Lehti ei saanud salvestada nimega „%@”.";
+"Previous Page" = "Eelmine leht";
+"Next Page" = "Järgmine leht";
+"Page %ld of %ld" = "Leht %ld/%ld";
+"Fit Page" = "Terve leht";
+"Fit Width" = "Lehe laius";
 
 /* Windows only (frontends/windows) */
 "Exit" = "Välju";
@@ -256,6 +275,7 @@
 "&Clear Menu" = "&Tühjenda menüü";
 "&Capture Mouse" = "&Haara hiir";
 "&Keyboard" = "&Klaviatuur";
+"&Printer" = "P&rinter";
 "&CRT Effects" = "&Kineskoobiefektid";
 "&Enter Full Screen" = "&Täisekraan";
 "&Exit Full Screen" = "Välju &täisekraanist";

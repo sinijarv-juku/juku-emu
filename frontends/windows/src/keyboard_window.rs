@@ -4,12 +4,12 @@
 //! describes the key under the pointer or the one last typed and shows
 //! RomBios's LAT/RUS and CAPS state.
 //!
-//! The window never takes the keyboard (`WS_EX_NOACTIVATE`), so the
-//! emulator window keeps it and typing goes on while it is open; it has no
-//! controls for that reason, and draws everything itself. Like Settings it
-//! is created once, hidden when closed and owned by the emulator window.
+//! The window never takes the keyboard (tool_window.rs), so the emulator
+//! window keeps it and typing goes on while it is open; it has no controls
+//! for that reason, and draws everything itself. Like Settings it is created
+//! once, hidden when closed and owned by the emulator window.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use juku::Machine;
 use juku::keyboard::drawing::{self, HEIGHT, KeyboardState, WIDTH};
@@ -24,21 +24,21 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, ReleaseCapture, SetActiveWindow, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::emu_window;
 use crate::keyboard_picture::{Graphics, color, fit, rect, replay, to_picture};
 use crate::keymap::{self, HostKey};
-use crate::settings::{self, KEYBOARD_TAGS, SECTION_KEYBOARD_WINDOW, WINDOW_FRAME};
+use crate::settings::{self, KEYBOARD_TAGS, SECTION_KEYBOARD_WINDOW};
 use crate::strings::{format, localized};
 use crate::theme;
+use crate::tool_window;
 
 const CLASS_NAME: PCWSTR = w!("JukuKeyboard");
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0);
@@ -113,11 +113,6 @@ struct KeyboardWindow {
 
 thread_local! {
     static WINDOW: RefCell<Option<KeyboardWindow>> = const { RefCell::new(None) };
-    // In the modal loop that moves or sizes the window.
-    static SIZING: Cell<bool> = const { Cell::new(false) };
-    static DRAG: Cell<Option<Drag>> = const { Cell::new(None) };
-    // Whether the app is the active one, which the title bar shows.
-    static APP_ACTIVE: Cell<bool> = const { Cell::new(true) };
 }
 
 fn with_window<R>(f: impl FnOnce(&mut KeyboardWindow) -> R) -> Option<R> {
@@ -141,7 +136,7 @@ pub fn toggle(owner: HWND) {
             close(hwnd);
         } else {
             with_window(KeyboardWindow::update_tags);
-            show(hwnd);
+            tool_window::show(hwnd);
         }
 
         return;
@@ -151,23 +146,7 @@ pub fn toggle(owner: HWND) {
         return;
     };
 
-    show(hwnd);
-}
-
-/// Shows the window without activating it, its title bar drawn as the app's
-/// state says.
-fn show(hwnd: HWND) {
-    APP_ACTIVE.set(app_is_active());
-
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(APP_ACTIVE.get() as usize)), None);
-    }
-}
-
-/// Whether the foreground window is one of the app's.
-fn app_is_active() -> bool {
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) == GetCurrentThreadId() }
+    tool_window::show(hwnd);
 }
 
 /// The keyboard layout changed: the tags follow it.
@@ -253,25 +232,6 @@ fn create(owner: HWND) -> Option<HWND> {
     Some(hwnd)
 }
 
-/// The frame Juku.ini keeps, if it is still on a monitor.
-fn saved_frame() -> Option<RECT> {
-    let text = settings::get(SECTION_KEYBOARD_WINDOW, WINDOW_FRAME)?;
-    let n: Vec<i32> = text.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-    let rect = match n[..] {
-        [left, top, right, bottom] if right > left && bottom > top => RECT { left, top, right, bottom },
-        _ => return None,
-    };
-    (!unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_invalid()).then_some(rect)
-}
-
-fn save_frame(hwnd: HWND) {
-    let mut r = RECT::default();
-
-    if unsafe { GetWindowRect(hwnd, &mut r) }.is_ok() {
-        settings::set(SECTION_KEYBOARD_WINDOW, WINDOW_FRAME, Some(&format!("{},{},{},{}", r.left, r.top, r.right, r.bottom)));
-    }
-}
-
 /// What the frame adds to the client area, in pixels.
 fn frame_extra(hwnd: HWND) -> (i32, i32) {
     let mut r = RECT::default();
@@ -295,7 +255,7 @@ fn client_width(height: i32, dpi: u32) -> i32 {
 fn place(hwnd: HWND, owner: HWND) {
     let (extra_w, extra_h) = frame_extra(hwnd);
 
-    if let Some(frame) = saved_frame() {
+    if let Some(frame) = tool_window::saved_frame(SECTION_KEYBOARD_WINDOW) {
         // Moved first, so the size is taken at that monitor's DPI.
         unsafe {
             let _ = SetWindowPos(hwnd, None, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -359,96 +319,11 @@ fn min_size(hwnd: HWND) -> (i32, i32) {
     (width + extra_w, client_height(width, dpi) + extra_h)
 }
 
-/// A move or size by the mouse, which the window does itself: Windows' own
-/// loop activates the window, taking the keyboard from the emulator window.
-#[derive(Clone, Copy)]
-struct Drag {
-    /// What was pressed: the title bar or an edge (`HTCAPTION`, `HTLEFT`…).
-    hit: u32,
-    cursor: POINT,
-    frame: RECT,
-}
-
-/// Starts moving or sizing the window for a press on its title bar or an
-/// edge; false for any other part of the frame.
-fn begin_drag(hwnd: HWND, hit: u32) -> bool {
-    if hit != HTCAPTION && !(HTLEFT..=HTBOTTOMRIGHT).contains(&hit) {
-        return false;
-    }
-
-    let (mut cursor, mut frame) = (POINT::default(), RECT::default());
-
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-        let _ = GetWindowRect(hwnd, &mut frame);
-        SetCapture(hwnd);
-    }
-
-    DRAG.set(Some(Drag { hit, cursor, frame }));
-    true
-}
-
-/// Follows the mouse while a move or size goes on; false if none does.
-fn drag(hwnd: HWND) -> bool {
-    let Some(d) = DRAG.get() else {
-        return false;
-    };
-    let mut cursor = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut cursor) };
-    let (dx, dy) = (cursor.x - d.cursor.x, cursor.y - d.cursor.y);
-    let mut r = d.frame;
-    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-
-    if d.hit == HTCAPTION {
-        let _ = unsafe { SetWindowPos(hwnd, None, r.left + dx, r.top + dy, 0, 0, flags | SWP_NOSIZE) };
-        return true;
-    }
-
-    // HTLEFT … HTBOTTOMRIGHT are in the order of WMSZ_LEFT … WMSZ_BOTTOMRIGHT.
-    let edge = d.hit - HTLEFT + WMSZ_LEFT;
-    let left = matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT);
-    let top = matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT);
-
-    match edge {
-        WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT => r.left += dx,
-        WMSZ_RIGHT | WMSZ_TOPRIGHT | WMSZ_BOTTOMRIGHT => r.right += dx,
-        _ => {}
-    }
-
-    match edge {
-        WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT => r.top += dy,
-        WMSZ_BOTTOM | WMSZ_BOTTOMLEFT | WMSZ_BOTTOMRIGHT => r.bottom += dy,
-        _ => {}
-    }
-
-    // At least the smallest size, the edges not dragged staying where they are.
-    let (min_w, min_h) = min_size(hwnd);
-
-    if r.right - r.left < min_w {
-        if left { r.left = r.right - min_w } else { r.right = r.left + min_w }
-    }
-
-    if r.bottom - r.top < min_h {
-        if top { r.top = r.bottom - min_h } else { r.bottom = r.top + min_h }
-    }
-
-    keep_proportions(hwnd, edge, &mut r);
-    let _ = unsafe { SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags) };
-    true
-}
-
-/// Ends a move or size, if one goes on, and keeps the frame.
-fn end_drag(hwnd: HWND) {
-    if DRAG.take().is_some() {
-        save_frame(hwnd);
-    }
-}
-
 /// Closing hides the window, so it opens again where it was, and lets go of
 /// what clicks hold.
 fn close(hwnd: HWND) {
     with_window(KeyboardWindow::release_clicks);
-    save_frame(hwnd);
+    tool_window::save_frame(hwnd, SECTION_KEYBOARD_WINDOW);
     let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
 }
 
@@ -940,17 +815,6 @@ fn inset(r: D2D_RECT_F, d: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
 }
 
-/// Activates the emulator window if this one is active.
-fn give_back_keyboard(hwnd: HWND) {
-    unsafe {
-        if GetActiveWindow() == hwnd
-            && let Ok(owner) = GetWindow(hwnd, GW_OWNER)
-        {
-            let _ = SetActiveWindow(owner);
-        }
-    }
-}
-
 fn mouse_position(lparam: LPARAM) -> (f32, f32) {
     let point = POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 };
     (point.x as f32, point.y as f32)
@@ -962,16 +826,11 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         theme::redraw(hwnd);
     }
 
+    if let Some(result) = tool_window::message(hwnd, msg, wparam, lparam, SECTION_KEYBOARD_WINDOW) {
+        return result;
+    }
+
     match msg {
-        // A click never takes the keyboard from the emulator window.
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-        // The window is never active, but its title bar is drawn active while
-        // the app is, as a tool window's is beside the window it serves.
-        WM_ACTIVATEAPP => {
-            APP_ACTIVE.set(wparam.0 != 0);
-            unsafe { SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(wparam.0)), None) };
-        }
-        WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, msg, WPARAM(APP_ACTIVE.get() as usize), lparam) },
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -987,9 +846,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_SIZE => {
             with_window(KeyboardWindow::resized);
         }
-        // A press on the title bar or an edge moves or sizes the window.
-        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if begin_drag(hwnd, wparam.0 as u32) => return LRESULT(0),
-        WM_MOUSEMOVE if drag(hwnd) => return LRESULT(0),
+        WM_MOUSEMOVE if tool_window::drag(hwnd, min_size(hwnd), |edge, r| keep_proportions(hwnd, edge, r)) => return LRESULT(0),
         WM_MOUSEMOVE => {
             let (x, y) = mouse_position(lparam);
             with_window(|w| w.mouse_move(x, y));
@@ -1009,11 +866,6 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             with_window(|w| w.mouse_down(x, y));
             return LRESULT(0);
         }
-        WM_LBUTTONUP if DRAG.get().is_some() => {
-            end_drag(hwnd);
-            let _ = unsafe { ReleaseCapture() };
-            return LRESULT(0);
-        }
         WM_LBUTTONUP => {
             let held = with_window(|w| {
                 let held = w.held.is_some();
@@ -1029,7 +881,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         // The mouse taken away while a key is held: it is let go.
         WM_CAPTURECHANGED => {
-            end_drag(hwnd);
+            if tool_window::end_drag(hwnd) {
+                tool_window::save_frame(hwnd, SECTION_KEYBOARD_WINDOW);
+            }
+
             with_window(KeyboardWindow::mouse_up);
         }
         WM_SIZING => {
@@ -1042,21 +897,6 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             let (x, y) = min_size(hwnd);
             info.ptMinTrackSize = POINT { x, y };
             return LRESULT(0);
-        }
-        // Windows' move or size loop (the window menu's Move or Size)
-        // activates the window, WS_EX_NOACTIVATE or not: the emulator window
-        // gets the keyboard back once it is done, or at once for any other
-        // activation.
-        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE => {
-            if !SIZING.get() {
-                give_back_keyboard(hwnd);
-            }
-        }
-        WM_ENTERSIZEMOVE => SIZING.set(true),
-        WM_EXITSIZEMOVE => {
-            SIZING.set(false);
-            save_frame(hwnd);
-            give_back_keyboard(hwnd);
         }
         WM_DPICHANGED => {
             let dpi = ((wparam.0 >> 16) & 0xFFFF) as u32;
@@ -1071,16 +911,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
 
             // A move or size goes on from the new frame.
-            if let Some(d) = DRAG.get() {
-                let (mut cursor, mut frame) = (POINT::default(), RECT::default());
-
-                unsafe {
-                    let _ = GetCursorPos(&mut cursor);
-                    let _ = GetWindowRect(hwnd, &mut frame);
-                }
-
-                DRAG.set(Some(Drag { cursor, frame, ..d }));
-            }
+            tool_window::frame_changed(hwnd);
 
             return LRESULT(0);
         }

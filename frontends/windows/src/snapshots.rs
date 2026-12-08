@@ -408,6 +408,9 @@ fn snapshot_data(emu: &mut Emu) -> Option<Vec<u8>> {
 /// are still there. Returns what went wrong on the way, or the alert format
 /// that says why the file could not be used.
 fn restore(emu: &mut Emu, file: &[u8]) -> Result<Vec<Alert>, &'static str> {
+    // The pages printed are the app's: they are taken before the snapshot
+    // replaces the printer.
+    crate::printer_window::collect(emu.machine());
     emu.machine().load_snapshot(file).map_err(error_format)?;
     // The RAM disk card is the snapshot's, and the setting follows it, so
     // that applying the settings leaves the card, and the machine, as they
@@ -455,6 +458,7 @@ fn restore(emu: &mut Emu, file: &[u8]) -> Result<Vec<Alert>, &'static str> {
     let paths = [link("disk0"), link("disk1")];
     emu.with_disks(|disks, m| disks.attach_restored(m, names, paths));
     emu.machine_restored();
+    crate::printer_window::machine_restored();
     Ok(alerts)
 }
 

@@ -138,7 +138,7 @@ impl Counter {
         let d = |s: u32| ((v as u64) >> s) & 0xF;
         let bin = d(12) * 1000 + d(8) * 100 + d(4) * 10 + d(0);
         let r = (bin + 10000 - n % 10000) % 10000;
-        (r / 1000 << 12 | r / 100 % 10 << 8 | r / 10 % 10 << 4 | r % 10) as u16
+        ((r / 1000) << 12 | (r / 100 % 10) << 8 | (r / 10 % 10) << 4 | (r % 10)) as u16
     }
 
     /// The coming pulses that only count down: how many there are and how

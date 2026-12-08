@@ -132,6 +132,7 @@ cargo test -p juku --test cpu_exercisers -- --ignored # 8080EXM, about 20 s
 JUKU_TEST_DISKS=<folder> cargo test -p juku           # with the disk tests
 cargo run -p juku --profile test --example bench      # emulation speed, × real time
 cargo run -p juku --profile test --example keyboard_svg -- kb.svg   # the keyboard window's picture as SVG
+cargo run -p juku --profile test --example printer_page -- sheet   # the printer's modes on paper, sheet-1.png and sheet.pdf
 ```
 
 The disk, mouse and other tests that boot from floppies need

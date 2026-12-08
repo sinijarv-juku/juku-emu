@@ -10,6 +10,7 @@ use crate::dev::fdc1793::{Fdc, FdcState};
 use crate::dev::pic8259::Pic;
 use crate::dev::pit8253::{CounterState, Pit};
 use crate::dev::ppi8255::Ppi;
+use crate::printer::{self, Printer};
 use crate::dev::usart8251::Usart;
 use crate::drive_sound::DriveEvent;
 use crate::expansion::{self, ExpansionError};
@@ -152,6 +153,8 @@ struct System {
     pit: [Pit; 3],
     ppi1: Ppi,
     ppi2: Ppi,
+    /// The printer on PPI #2 (MD §10.7).
+    printer: Printer,
     usart: Usart,
     fdc: Fdc,
     /// Clock pulses delivered so far to the timers on fixed clocks: PIT #1
@@ -248,6 +251,7 @@ impl Machine {
                 pit: [Pit::new(), Pit::new(), Pit::new()],
                 ppi1: Ppi::new(),
                 ppi2: Ppi::new(),
+                printer: Printer::new(),
                 usart: Usart::new(),
                 fdc: Fdc::new(),
                 pit1_pulses: 0,
@@ -319,6 +323,25 @@ impl Machine {
         self.sys.ram_disk.then(|| &self.sys.mem[DISK_OFS..])
     }
 
+    /// The bytes the printer has received since the last call (MD §10.7).
+    pub fn take_printer_output(&mut self) -> Vec<u8> {
+        self.sys.printer.take()
+    }
+
+    /// The printer's mechanism: its sheet, the printed sheets, the paper
+    /// release (MD §10.7).
+    ///
+    /// It is shown at the run's target, as far as the machine is meant to
+    /// have run by now in real time, when that is behind the machine: a
+    /// wait for the floppy disk controller runs the machine up to 1.2 s
+    /// ahead in one instruction, while the head goes on moving as it would.
+    pub fn printer(&mut self) -> &mut printer::escp::Fx800 {
+        self.sys.printer.advance(self.sys.cycles);
+        let mechanism = self.sys.printer.mechanism();
+        mechanism.show(self.sys.target);
+        mechanism
+    }
+
     /// Warm reset (the RESET button) keeps RAM, the RAM disk's contents and
     /// the timers; cold reset is a power cycle. Both close the RAM disk.
     pub fn reset(&mut self, cold: bool) {
@@ -334,6 +357,9 @@ impl Machine {
             s.pit = [Pit::new(), Pit::new(), Pit::new()];
             s.mouse = Mouse::new();
             s.mouse.catch_up(s.cycles);
+            // The printer is on the same mains switch.
+            s.printer.power_cycle(s.cycles);
+            s.speaker.settle_printer();
         }
         s.caps.rearm(&mut s.kbd);
         self.cpu.reset();
@@ -373,6 +399,7 @@ impl Machine {
         // accessed.
         self.sys.sync_pit(PIT3);
         self.sys.drive_sounds(self.sys.cycles);
+        self.sys.printer_sounds(self.sys.cycles);
         self.sys.speaker.advance(self.sys.cycles);
         self.sys.cycles - start
     }
@@ -389,10 +416,13 @@ impl Machine {
             self.sys.target += cycles;
         }
         while self.sys.cycles < self.sys.target {
-            let c = d.step(&mut self.cpu, &mut self.sys) + std::mem::take(&mut self.sys.stall) as u32;
+            let stall = std::mem::take(&mut self.sys.stall);
+            let c = d.step(&mut self.cpu, &mut self.sys) + stall as u32;
             self.sys.advance(c);
-            if d.stopped().is_some() || self.sys.target < self.sys.cycles {
+            if d.stopped().is_some() {
                 self.sys.target = self.sys.cycles;
+            } else {
+                self.sys.forgive(stall);
             }
         }
     }
@@ -400,12 +430,11 @@ impl Machine {
     /// Executes one instruction (or interrupt acknowledge) and advances the
     /// devices. Returns the cycles taken.
     pub fn step(&mut self) -> u32 {
-        let c = self.cpu.step(&mut self.sys) + std::mem::take(&mut self.sys.stall) as u32;
-        self.sys.advance(c);
-        if self.sys.target < self.sys.cycles {
-            self.sys.target = self.sys.cycles;
-        }
-        c
+        let c = self.cpu.step(&mut self.sys);
+        let stall = std::mem::take(&mut self.sys.stall);
+        self.sys.advance(c + stall as u32);
+        self.sys.forgive(stall);
+        c + stall as u32
     }
 
     pub fn cycles(&self) -> u64 {
@@ -611,6 +640,18 @@ impl Machine {
         self.sys.speaker.set_drive_spread(spread);
     }
 
+    /// Turns the printer's sounds on or off (spec §4.5). They are off in a
+    /// new machine.
+    pub fn set_printer_sounds(&mut self, on: bool) {
+        self.sys.speaker.set_printer_sounds(on);
+    }
+
+    /// The printer sounds' volume, from 0 to 2; 1 is the recording's level
+    /// halved (spec §4.5).
+    pub fn set_printer_sounds_volume(&mut self, volume: f32) {
+        self.sys.speaker.set_printer_volume(volume);
+    }
+
     /// With `on`, the drive motors fade out once the controller has had no
     /// command for 10 s, though the motor line stays on.
     pub fn set_drive_idle_mute(&mut self, on: bool) {
@@ -668,6 +709,9 @@ struct Restored<'a> {
     cpu: Cpu,
     mode: u8,
     cycles: u64,
+    /// How far the run's target is behind `cycles`: what is left of a wait
+    /// for the floppy disk controller.
+    held: u64,
     frame_cycle: u64,
     pit1_pulses: u64,
     sound_pulses: u64,
@@ -682,6 +726,7 @@ struct Restored<'a> {
     pit: [Pit; 3],
     ppi1: Ppi,
     ppi2: Ppi,
+    printer: Printer,
     usart: Usart,
     fdc: Fdc,
     kbd: Keyboard,
@@ -787,6 +832,8 @@ impl Machine {
             section(*b"PIT3", |w| s.pit[PIT3].save(w)),
             section(*b"PPI1", |w| s.ppi1.save(w)),
             section(*b"PPI2", |w| s.ppi2.save(w)),
+            section(*b"PRNT", |w| s.printer.save(w)),
+            section(*b"HELD", |w| w.u64(s.cycles.saturating_sub(s.target))),
             section(*b"USRT", |w| s.usart.save(w)),
             section(*b"FDC ", |w| s.fdc.save(w)),
             section(*b"DRV0", |w| s.fdc.drives[0].save(w)),
@@ -868,7 +915,7 @@ impl Machine {
                 && (1..=video::RASTER_LINES as u16).contains(&g.lines)
                 && (g.hporch_us as usize) < RASTER_BYTES
                 && (g.vporch_lines as usize) < video::RASTER_LINES;
-            ok.then(|| (RasterState { front: &[], back: &[], ..state }, frames))
+            ok.then_some((RasterState { front: &[], back: &[], ..state }, frames))
         })?;
         Some(Restored {
             cpu: read_section(s, b"CPU ", Cpu::load)?,
@@ -898,6 +945,16 @@ impl Machine {
             ],
             ppi1: read_section(s, b"PPI1", Ppi::load)?,
             ppi2: read_section(s, b"PPI2", Ppi::load)?,
+            // Version 5 files have no printer.
+            printer: match s.get(b"PRNT") {
+                None => Printer::new(),
+                Some(_) => read_section(s, b"PRNT", Printer::load)?,
+            },
+            // Version 5 files have none.
+            held: match s.get(b"HELD") {
+                None => 0,
+                Some(_) => read_section(s, b"HELD", |r| r.u64().filter(|&h| h <= cycles))?,
+            },
             usart: read_section(s, b"USRT", Usart::load)?,
             fdc: read_section(s, b"FDC ", |r| Fdc::load(r, drives, cycles))?,
             kbd: read_section(s, b"KBD ", Keyboard::load)?,
@@ -934,7 +991,7 @@ impl Machine {
             }
         }
         s.cycles = r.cycles;
-        s.target = r.cycles;
+        s.target = r.cycles - r.held;
         s.frame_cycle = r.frame_cycle;
         s.pit1_pulses = r.pit1_pulses;
         s.sound_pulses = r.sound_pulses;
@@ -944,6 +1001,7 @@ impl Machine {
         s.pit = r.pit;
         s.ppi1 = r.ppi1;
         s.ppi2 = r.ppi2;
+        s.printer = r.printer;
         s.usart = r.usart;
         s.fdc = r.fdc;
         s.kbd = r.kbd;
@@ -962,6 +1020,8 @@ impl Machine {
         s.speaker.restart(s.cycles);
         let disks = [0, 1].map(|d| s.fdc.drives[d].disk.is_some());
         s.speaker.sync_drives(s.fdc.motor(), disks);
+        s.speaker.settle_printer();
+        s.printer.mechanism().take_sounds();
         s.update_speaker(s.cycles);
         s.schedule();
     }
@@ -1105,6 +1165,9 @@ impl System {
         if self.speaker.drive_sounds() {
             self.drive_sounds(t);
         }
+        if self.speaker.printer_sounds() {
+            self.printer_sounds(t);
+        }
         let level = match (self.pit[PIT3].out(1), self.ppi1.a & 0x10 != 0) {
             (false, _) => 0.0,
             (true, true) => 1.0,
@@ -1122,6 +1185,16 @@ impl System {
         for &(at, event) in self.fdc.take_sounds() {
             self.speaker.drive_event(at.min(t), event, true);
         }
+    }
+
+    /// Brings the printer up to cycle `t` and hands what its mechanism will
+    /// do to the speaker, before the speaker gets that far. The mechanism
+    /// plans its motions as it takes each byte, so they are heard on time;
+    /// taking the bytes early changes nothing, as they are taken at their
+    /// own times.
+    fn printer_sounds(&mut self, t: u64) {
+        self.printer.advance(t);
+        self.speaker.printer_events(self.printer.mechanism().take_sounds());
     }
 
     fn insert_disk(&mut self, drive: usize, disk: Disk) {
@@ -1225,6 +1298,15 @@ impl System {
         self.catch_up(self.cycles + write_at(self.op, self.writes));
     }
 
+    /// The run's target moves up to the end of the instruction just run,
+    /// the cycles it took past the target being forgiven, but not its
+    /// `stall`: the machine is held for the floppy disk controller in real
+    /// time too, so the target stays behind until the next runs catch up,
+    /// running nothing meanwhile (`Machine::printer`).
+    fn forgive(&mut self, stall: u64) {
+        self.target = self.target.max(self.cycles - stall);
+    }
+
     /// READY/WAIT: a data register access during a transfer command holds the
     /// CPU until DRQ (or the end of the command), unless PA6 disables the wait
     /// (MD §10.3).
@@ -1318,6 +1400,17 @@ impl Bus for System {
 }
 
 impl System {
+    /// Brings PPI #2's ACK̅ input up to the printer's ACKNLG at this cycle,
+    /// and returns the printer's lines.
+    fn sync_printer(&mut self) -> printer::Lines {
+        let lines = self.printer.lines(self.cycles);
+        if lines.ack_fell {
+            self.ppi2.set_ack(false);
+        }
+        self.ppi2.set_ack(lines.ack);
+        lines
+    }
+
     fn port_in(&mut self, port: u8) -> u8 {
         let reg = port & 3;
         match port {
@@ -1330,7 +1423,13 @@ impl System {
                 self.ppi1.read(reg, [0xFF, pb, 0xFF])
             }
             0x08..=0x0B => self.usart.read(port),
-            0x0C..=0x0F => self.ppi2.read(reg, [0xFF; 3]),
+            0x0C..=0x0F => {
+                // BUSY on PB1, ACKNLG on PC6; the other lines are pulled up.
+                let lines = self.sync_printer();
+                let pb = if lines.busy { 0xFF } else { 0xFD };
+                let pc = if lines.ack { 0xFF } else { 0xBF };
+                self.ppi2.read(reg, [0xFF, pb, pc])
+            }
             0x10..=0x13 => self.pit_read(PIT1, reg),
             0x14..=0x17 => self.pit_read(PIT2, reg),
             0x18..=0x1B => self.pit_read(PIT3, reg),
@@ -1376,7 +1475,14 @@ impl System {
                 }
             }
             0x08..=0x0B => self.usart.write(port, val),
-            0x0C..=0x0F => self.ppi2.write(reg, val),
+            0x0C..=0x0F => {
+                self.sync_printer();
+                let strobe = self.ppi2.pc7();
+                self.ppi2.write(reg, val);
+                if strobe && !self.ppi2.pc7() {
+                    self.printer.strobe(self.cycles, self.ppi2.a_pins());
+                }
+            }
             0x10..=0x13 => self.pit_write(PIT1, reg, val),
             0x14..=0x17 => self.pit_write(PIT2, reg, val),
             0x18..=0x1B => self.pit_write(PIT3, reg, val),

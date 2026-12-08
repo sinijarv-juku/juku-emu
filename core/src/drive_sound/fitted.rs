@@ -12,7 +12,7 @@ use super::{BANDS, Cue, Knock, Part, Rub};
 
 /// A disk going in: fingers on the drive, the disk sliding in, its last
 /// scrape, and two clicks as it settles.
-pub(super) const INSERT: &[Cue] = &[
+pub(super) static INSERT: &[Cue] = &[
     Cue { at: 0.000, part: Part::Knock(&Knock {
         attack: 0.004,
         gains: [-99.0, -99.0, -99.0, -99.0, -31.9, -99.0, -99.0, -36.3, -57.1, -64.2, -30.1, -27.0, -29.3, -27.0, -31.2, -35.1, -99.0, -33.0, -33.8, -76.9, -67.7],
@@ -55,7 +55,7 @@ pub(super) const INSERT: &[Cue] = &[
 
 /// The lever turning down: a tick, two more, the cam rubbing, a tick, and
 /// the latch as the hub clamps the disk.
-pub(super) const LEVER: &[Cue] = &[
+pub(super) static LEVER: &[Cue] = &[
     Cue { at: 0.000, part: Part::Knock(&Knock {
         attack: 0.005,
         gains: [-99.0, -99.0, -37.4, -75.3, -33.6, -38.1, -99.0, -40.1, -78.5, -60.6, -99.0, -78.6, -44.8, -43.5, -54.9, -43.8, -47.1, -99.0, -38.5, -53.7, -44.4],
@@ -97,7 +97,7 @@ pub(super) const LEVER: &[Cue] = &[
 
 /// The lever flipping up: its clack in three parts, then the spring pushing
 /// the disk out.
-pub(super) const EJECT: &[Cue] = &[
+pub(super) static EJECT: &[Cue] = &[
     Cue { at: 0.000, part: Part::Knock(&Knock {
         attack: 0.003,
         gains: [-58.9, -37.9, -84.3, -28.9, -33.6, -32.7, -99.0, -99.0, -35.1, -32.4, -28.0, -50.3, -31.5, -29.9, -99.0, -36.2, -53.9, -37.5, -38.2, -55.0, -78.2],
@@ -132,7 +132,7 @@ pub(super) const EJECT: &[Cue] = &[
 ];
 
 /// One step of the head.
-pub(super) const STEP: Knock = Knock {
+pub(super) static STEP: Knock = Knock {
         attack: 0.017,
         gains: [-99.0, -62.8, -42.2, -65.2, -31.6, -41.0, -99.0, -37.8, -32.1, -47.0, -81.2, -28.3, -25.1, -28.3, -28.6, -35.5, -99.0, -31.3, -31.9, -52.0, -99.0],
         taus: [14.8, 13.9, 13.0, 9.4, 9.4, 9.4, 13.0, 16.8, 17.4, 17.4, 17.4, 13.8, 11.9, 11.9, 11.9, 9.9, 9.9, 9.9, 9.9, 11.0, 13.5],
@@ -140,7 +140,7 @@ pub(super) const STEP: Knock = Knock {
     };
 
 /// The swish once a turn of a spinning disk.
-pub(super) const TURN: Knock = Knock {
+pub(super) static TURN: Knock = Knock {
         attack: 0.008,
         gains: [-99.0, -57.9, -99.0, -55.0, -48.9, -50.4, -66.3, -49.0, -46.8, -39.6, -99.0, -45.5, -41.6, -39.0, -40.1, -57.1, -76.6, -60.6, -31.7, -54.2, -44.8],
         taus: [11.3, 11.3, 11.3, 11.3, 11.3, 11.3, 11.3, 11.3, 12.5, 12.5, 15.2, 12.5, 12.5, 11.5, 11.5, 10.3, 6.8, 6.8, 6.8, 6.9, 11.0],

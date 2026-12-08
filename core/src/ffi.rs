@@ -12,6 +12,7 @@ use crate::crt::profile::{self, Values as ProfileValues};
 use crate::crt::{self, CrtSettings, CrtUniforms, TubeMargins};
 use crate::floppy::Disk;
 use crate::machine::Machine;
+use crate::printer::{self, Sheet};
 use crate::snapshot::{self, SnapshotError};
 use crate::video::Frame;
 
@@ -298,6 +299,24 @@ pub unsafe extern "C" fn juku_set_drive_sounds_spread(m: *mut Machine, spread: f
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn juku_set_drive_idle_mute(m: *mut Machine, on: bool) {
     unsafe { &mut *m }.set_drive_idle_mute(on);
+}
+
+/// Turns the printer's sounds on or off (spec §4.5).
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_set_printer_sounds(m: *mut Machine, on: bool) {
+    unsafe { &mut *m }.set_printer_sounds(on);
+}
+
+/// The printer sounds' volume, from 0 to 2, 1 by default (spec §4.5).
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_set_printer_sounds_volume(m: *mut Machine, volume: f32) {
+    unsafe { &mut *m }.set_printer_sounds_volume(volume);
 }
 
 /// Releases every key, e.g. when the window loses focus.
@@ -873,4 +892,188 @@ pub unsafe extern "C" fn juku_snapshot_section(
         }
         Err(e) => snapshot_error(e),
     }
+}
+
+// The printer (MD §10.7, spec §6.10): the sheet in it, the sheets it has
+// printed, and their pictures and files.
+
+/// The printer as a window shows it: positions in the sheet's units,
+/// 1/1440" across and 1/432" down.
+#[repr(C)]
+pub struct JukuPrinterState {
+    /// Changes when a new sheet goes in.
+    pub sheet: u32,
+    /// Strikes the head has printed on the sheet in the printer.
+    pub strikes: usize,
+    pub width: i32,
+    pub height: i32,
+    /// The head: its place across the sheet, and the top pin's place on it.
+    pub head_x: i32,
+    pub head_y: i32,
+}
+
+/// The printer's state, as it is at the machine's time (spec §4.5).
+///
+/// # Safety
+/// `m` must be a valid machine pointer and `out` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_state(m: *mut Machine, out: *mut JukuPrinterState) {
+    let p = unsafe { &mut *m }.printer();
+    let (head_x, head_y) = p.head();
+    let sheet = p.sheet();
+    let state = JukuPrinterState {
+        sheet: p.sheets_loaded(),
+        strikes: p.strikes_printed(),
+        width: sheet.width,
+        height: sheet.height,
+        head_x,
+        head_y,
+    };
+    unsafe { *out = state };
+}
+
+/// Draws the strikes printed on the sheet in the printer from the `from`th on into
+/// a picture at `dpi`: `pixels`, `width` × `height` bytes, 255 the paper
+/// (spec §4.5, `printer::render`).
+///
+/// # Safety
+/// `m` must be a valid machine pointer, `pixels` point to `width` × `height`
+/// writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_draw(m: *mut Machine, from: usize, dpi: u32, pixels: *mut u8, width: usize, height: usize) {
+    let p = unsafe { &mut *m }.printer();
+    let (strikes, printed) = (&p.sheet().strikes, p.strikes_printed());
+    let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, width * height) };
+    printer::render::draw(&strikes[from.min(printed)..printed], dpi, pixels, width, height);
+}
+
+/// The printer picture's width in drawing units (`printer::drawing`).
+#[unsafe(no_mangle)]
+pub extern "C" fn juku_printer_picture_width() -> f32 {
+    printer::drawing::WIDTH
+}
+
+/// Where the sheet goes in the printer picture of `scene`, in drawing
+/// units: the front-end draws it there, between the picture's layers.
+///
+/// # Safety
+/// `scene` must be valid, and `out` valid for 4 floats: x, y, width, height.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_paper(scene: *const printer::drawing::Scene, out: *mut f32) {
+    let r = printer::drawing::paper(unsafe { &*scene });
+    unsafe { core::slice::from_raw_parts_mut(out, 4) }.copy_from_slice(&[r.x, r.y, r.w, r.h]);
+}
+
+/// Draws layer `layer` of the printer picture (0 behind the sheet, 1 in
+/// front of it) into `out`, as [`juku_keyboard_picture`] draws: returns the
+/// picture's length, and if that is more than `capacity`, only its start is
+/// written.
+///
+/// # Safety
+/// `scene` must be valid; `out` must be null or valid for `capacity` bytes
+/// of writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_picture(scene: *const printer::drawing::Scene, layer: u32, out: *mut u8, capacity: usize) -> usize {
+    printer::drawing::picture(unsafe { &*scene }, layer, unsafe { out_bytes(out, capacity) })
+}
+
+/// Takes the sheet out of the printer, as its paper release does; a new one
+/// goes in.
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_eject(m: *mut Machine) {
+    unsafe { &mut *m }.printer().eject();
+}
+
+/// The oldest printed sheet the host has not taken, or NULL. The host owns
+/// it: release it with [`juku_sheet_free`].
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_printer_take(m: *mut Machine) -> *mut Sheet {
+    let p = unsafe { &mut *m }.printer();
+    let mut printed = p.take_printed();
+    if printed.is_empty() {
+        return ptr::null_mut();
+    }
+    let first = printed.remove(0);
+    // The rest go back, to be taken one by one.
+    p.put_back(printed);
+    Box::into_raw(Box::new(first))
+}
+
+/// # Safety
+/// `s` must come from [`juku_printer_take`] and not be used afterwards (or
+/// be NULL).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_sheet_free(s: *mut Sheet) {
+    if !s.is_null() {
+        drop(unsafe { Box::from_raw(s) });
+    }
+}
+
+/// The size in pixels of a sheet's picture at `dpi`.
+///
+/// # Safety
+/// `s` must be a valid sheet, `width` and `height` valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_sheet_size(s: *const Sheet, dpi: u32, width: *mut usize, height: *mut usize) {
+    let (w, h) = printer::render::size(unsafe { &*s }, dpi);
+    unsafe {
+        *width = w as usize;
+        *height = h as usize;
+    }
+}
+
+/// Draws a sheet into `pixels`, a picture of the size [`juku_sheet_size`]
+/// gives, which should hold the paper's 255.
+///
+/// # Safety
+/// `s` must be a valid sheet, `pixels` point to `width` × `height` writable
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_sheet_draw(s: *const Sheet, dpi: u32, pixels: *mut u8, width: usize, height: usize) {
+    let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, width * height) };
+    printer::render::draw(&unsafe { &*s }.strikes, dpi, pixels, width, height);
+}
+
+/// A sheet as a PNG file at `dpi`, to release with [`juku_bytes_free`].
+///
+/// # Safety
+/// `s` must be a valid sheet and `len` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_sheet_png(s: *const Sheet, dpi: u32, len: *mut usize) -> *mut u8 {
+    give(printer::export::png(unsafe { &*s }, dpi), len)
+}
+
+/// `count` sheets as a PDF file, a page each, to release with
+/// [`juku_bytes_free`].
+///
+/// # Safety
+/// `sheets` must point to `count` valid sheet pointers and `len` be a valid
+/// pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_sheets_pdf(sheets: *const *const Sheet, count: usize, len: *mut usize) -> *mut u8 {
+    let list: Vec<Sheet> = unsafe { core::slice::from_raw_parts(sheets, count) }.iter().map(|&s| unsafe { &*s }.clone()).collect();
+    give(printer::export::pdf(&list), len)
+}
+
+/// Releases bytes the core gave the host.
+///
+/// # Safety
+/// `data` and `len` must be as the core returned them, and `data` not used
+/// afterwards (or be NULL).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_bytes_free(data: *mut u8, len: usize) {
+    unsafe { juku_snapshot_free(data, len) }
+}
+
+/// Hands `data` to the host, its length in `len`.
+fn give(data: Vec<u8>, len: *mut usize) -> *mut u8 {
+    let data = data.into_boxed_slice();
+    unsafe { *len = data.len() };
+    Box::into_raw(data) as *mut u8
 }

@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextLayout,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextLayout,
 };
 use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS};
@@ -73,6 +73,27 @@ impl Graphics {
             let sign = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
             format.SetTrimming(&trimming, &sign)?;
             let layout = self.dwrite.CreateTextLayout(&wide, &format, max_width.max(1.0), size * 4.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            let mut line = [DWRITE_LINE_METRICS::default()];
+            let mut count = 0;
+            let _ = layout.GetLineMetrics(Some(&mut line), &mut count);
+            Ok(Text { layout, width: metrics.width, height: metrics.height, baseline: line[0].baseline, cap: size * self.cap_height })
+        }
+    }
+
+    /// `text` in the interface font, `size` high, wrapped to lines at most
+    /// `width` wide and each centered in that width: drawn from the left of
+    /// the width.
+    pub fn paragraph(&self, text: &str, size: f32, weight: DWRITE_FONT_WEIGHT, width: f32) -> Result<Text> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+
+        unsafe {
+            let format =
+                self.dwrite.CreateTextFormat(&self.font, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            let layout = self.dwrite.CreateTextLayout(&wide, &format, width.max(1.0), 10_000.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             let mut line = [DWRITE_LINE_METRICS::default()];

@@ -1,7 +1,7 @@
 //! The floppy drives' sounds: the spindle motor, the head stepping, and the
 //! disk going in and out with its lever.
 //!
-//! The sounds are made from noise as they play, with no samples, after
+//! The sounds are made from noise, with no recorded samples, after
 //! recordings of a real 5.25" drive (spec §4.5). The noise goes through 21
 //! third-octave band-passes, and each sound is a level per band over time:
 //! a knock rises and then dies away band by band, a rub (a disk sliding)
@@ -9,10 +9,16 @@
 //! resonances. The sounds' numbers were fitted to the recordings and are in
 //! [`fitted`]. The speaker mixes the result in after its own filters, since
 //! the drives are not heard through it.
+//!
+//! The bands cost the most, so what does not change from one time to the
+//! next is worked out once ([`Takes`]), when the sounds are first turned
+//! on: the spinning disk's noise, as two loops of different lengths played
+//! together, and each knock in a few takes of its noise. Only the rubs,
+//! rare and uneven, go through the bands as they play.
 
 mod fitted;
 
-use std::f32::consts::{PI, SQRT_2, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2, TAU};
 
 use fitted::{CENTERS, EJECT, HUM, INSERT, LEVER, MODES, SPIN, STEP, TURN};
 
@@ -81,9 +87,23 @@ const IDLE_RETURN: f32 = 0.2;
 /// The fade's end, where the motor is silent.
 const IDLE_FLOOR: f32 = 1e-3;
 const VOICES: usize = 32;
-const TAILS: usize = 8;
-/// A tail is let go once every band's power is below this.
+/// A knock's take ends once every band's power is below this.
 const SILENT: f32 = 1e-10;
+/// The spinning disk's noise is two loops of these lengths, s, each at half
+/// the power, played together: they are not in step, so the sum comes back
+/// to where it started only after about two minutes, and neither loop is
+/// heard repeating through the other. B: reads them from these points.
+const SPIN_LOOPS: [f32; 2] = [3.1, 3.7];
+const SPIN_B: [f32; 2] = [1.37, 2.53];
+/// Each knock is worked out in this many takes of its noise, the step and
+/// the swish, which come often and overlap in a seek, in more. A knock
+/// plays one of them, not the one before.
+const TAKES: usize = 4;
+const TAKES_OFTEN: usize = 8;
+/// The bands are run on noise this long before a sound is taken from them,
+/// so that they start as they would in a running bank (the lowest band's
+/// stages settle with a time constant of 7 ms).
+const SETTLE_SECS: f32 = 0.1;
 /// The hum's oscillators are turned to the spindle's speed every this many
 /// samples.
 const HUM_EVERY: u32 = 64;
@@ -120,14 +140,14 @@ struct Cue {
     part: Part,
 }
 
-fn level(db: f32) -> f32 {
+pub(crate) fn level(db: f32) -> f32 {
     if db <= -99.0 { 0.0 } else { 10f32.powf(db / 20.0) }
 }
 
 /// Two band-pass stages (RBJ, 0 dB at the centre), scaled so that white
 /// noise comes out at about unit RMS.
 #[derive(Clone, Copy, Default)]
-struct Band {
+pub(crate) struct Band {
     b0: f32,
     a1: f32,
     a2: f32,
@@ -137,7 +157,7 @@ struct Band {
 }
 
 impl Band {
-    fn new(fs: f32, f0: f32) -> Band {
+    pub(crate) fn new(fs: f32, f0: f32) -> Band {
         let f0 = f0.min(0.45 * fs);
         let w = TAU * f0 / fs;
         let alpha = w.sin() / (2.0 * Q);
@@ -147,7 +167,7 @@ impl Band {
         Band { b0: alpha / a0, a1: -2.0 * w.cos() / a0, a2: (1.0 - alpha) / a0, norm, s: [[0.0; 4]; 2] }
     }
 
-    fn tick(&mut self, mut x: f32) -> f32 {
+    pub(crate) fn tick(&mut self, mut x: f32) -> f32 {
         for s in &mut self.s {
             let y = self.b0 * (x - s[1]) - self.a1 * s[2] - self.a2 * s[3];
             *s = [x, s[0], y, s[2]];
@@ -183,26 +203,109 @@ impl Mode {
     }
 }
 
+/// White noise from −1 to 1, from the generator's state `noise`.
+fn white(noise: &mut u32) -> f32 {
+    let mut x = *noise;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *noise = x;
+    x as i32 as f32 * (1.0 / 2_147_483_648.0)
+}
+
+/// The sounds worked out ahead, for one sample rate.
+struct Takes {
+    /// The spinning disk's noise at its full level: the `SPIN_LOOPS`.
+    spin: [Vec<f32>; 2],
+    /// Each knock's takes at its full level, from its start until it is
+    /// `SILENT`.
+    knocks: Vec<(&'static Knock, Vec<Vec<f32>>)>,
+    /// The longest take, in samples.
+    longest: usize,
+}
+
+impl Takes {
+    fn new(fs: f32) -> Takes {
+        let mut noise = 0x2545_F491;
+        // A loop of noise through the bands runs on from its end into its
+        // start, with no seam, when the bands start as they would after
+        // the loop: settled on its last `SETTLE_SECS`.
+        let spin = SPIN_LOOPS.map(|secs| {
+            let input: Vec<f32> = (0..(secs * fs) as usize).map(|_| white(&mut noise)).collect();
+            let gains = SPIN.map(level);
+            let mut bands = CENTERS.map(|f| Band::new(fs, f));
+            let mut tick = |x: f32| bands.iter_mut().zip(&gains).map(|(b, g)| b.tick(x) * g).sum::<f32>();
+            let settle = input.len() - (SETTLE_SECS * fs) as usize;
+            input[settle..].iter().for_each(|&x| _ = tick(x));
+            input.iter().map(|&x| tick(x) * FRAC_1_SQRT_2).collect()
+        });
+
+        let mut bands = CENTERS.map(|f| Band::new(fs, f));
+        for _ in 0..(SETTLE_SECS * fs) as usize {
+            let x = white(&mut noise);
+            bands.iter_mut().for_each(|b| _ = b.tick(x));
+        }
+        let kinds = [INSERT, LEVER, EJECT].into_iter().flatten().filter_map(|c| match c.part {
+            Part::Knock(k) => Some(k),
+            Part::Rub(_) => None,
+        });
+        let knocks: Vec<(&Knock, Vec<_>)> = [&STEP, &TURN]
+            .into_iter()
+            .chain(kinds)
+            .map(|k| {
+                let n = if std::ptr::eq(k, &STEP) || std::ptr::eq(k, &TURN) { TAKES_OFTEN } else { TAKES };
+                (k, (0..n).map(|_| Self::knock(fs, &mut bands, &mut noise, k)).collect())
+            })
+            .collect();
+        let longest = knocks.iter().flat_map(|(_, t)| t.iter().map(Vec::len)).max().unwrap_or(1);
+        Takes { spin, knocks, longest }
+    }
+
+    /// A take of `knock`: noise through `bands`, each rising over the attack
+    /// to its gain and then dying away with its time constant, until every
+    /// band's power is below `SILENT`.
+    fn knock(fs: f32, bands: &mut [Band; BANDS], noise: &mut u32, knock: &Knock) -> Vec<f32> {
+        let attack = ((knock.attack * fs) as usize).max(1);
+        let gains = knock.gains.map(level);
+        let decay = knock.taus.map(|t| (-1000.0 / (t * fs)).exp());
+        let tail = gains
+            .iter()
+            .zip(&decay)
+            .filter(|(g, _)| *g * *g > SILENT)
+            .map(|(g, d)| ((g * g / SILENT).ln() / (-2.0 * d.ln())) as usize)
+            .max()
+            .unwrap_or(0);
+        let mut env = [0.0f32; BANDS];
+        (0..=attack + tail)
+            .map(|i| {
+                let x = white(noise);
+                let mut y = 0.0;
+                for (((b, e), g), d) in bands.iter_mut().zip(&mut env).zip(&gains).zip(&decay) {
+                    *e = if i <= attack { g * i as f32 / attack as f32 } else { *e * d };
+                    y += b.tick(x) * *e;
+                }
+                y
+            })
+            .collect()
+    }
+
+    /// Where `knock`'s takes are.
+    fn find(&self, knock: &Knock) -> Option<usize> {
+        self.knocks.iter().position(|(k, _)| std::ptr::eq(*k, knock))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Sound {
-    /// A knock rising over `attack` samples to `gain`. At its peak the
-    /// frame's resonances get `modes`, and it goes on as part of its kind's
-    /// tail.
-    Knock { knock: &'static Knock, attack: u32, gain: [f32; BANDS], modes: [f32; MODES.len()] },
+    /// A knock, `kind` of `Takes::knocks`, at `scale` of its level: it
+    /// starts at once, and after `attack` samples, at its peak, the frame's
+    /// resonances get `modes`.
+    Knock { kind: usize, scale: f32, attack: u32, modes: [f32; MODES.len()] },
     /// `wander` is the envelope's random wander.
     Rub { rub: &'static Rub, gain: [f32; BANDS], wander: f32 },
     /// The drive's disk is clamped on the hub or let go: its noise starts or
     /// stops.
     Clamp { on: bool },
-}
-
-/// The knocks of one kind past their peak, dying away together: their power
-/// adds, and falls by the same `decay` per sample.
-#[derive(Clone, Copy)]
-struct Tail {
-    knock: &'static Knock,
-    decay: [f32; BANDS],
-    power: [f32; BANDS],
 }
 
 #[derive(Clone, Copy)]
@@ -215,15 +318,23 @@ struct Voice {
     sound: Sound,
 }
 
-/// One drive as a source of sound: its noise in bands, its frame's
-/// resonances, its knocks' tails and its motor's hum, each tone a turning
+/// One drive as a source of sound: its noise in bands, for the rubs, its
+/// frame's resonances, its knocks and its motor's hum, each tone a turning
 /// pointer. The drives have noises of their own, so that two heard at once
 /// stay two.
 struct Source {
     noise: u32,
     bands: [Band; BANDS],
     modes: [Mode; MODES.len()],
-    tails: [Option<Tail>; TAILS],
+    /// The knocks' sound to come, a sample apart, from `ahead_at` on: as
+    /// long as the longest take, and how many samples of it are left.
+    ahead: Vec<f32>,
+    ahead_at: usize,
+    ahead_left: usize,
+    /// The take of the last knock, not played next.
+    take: usize,
+    /// Where it is in each of the spinning noise's loops.
+    spin_at: [usize; 2],
     hum: [(f32, f32); HUM.len()],
     /// Gains into the left and right channels: those heard, which follow
     /// `target` as the volume does.
@@ -253,7 +364,11 @@ impl Source {
             noise: [0x1234_5678, 0x9E37_79B9][drive],
             bands: CENTERS.map(|f| Band::new(fs, f)),
             modes: MODES.map(|m| Mode::new(fs, m)),
-            tails: [None; TAILS],
+            ahead: Vec::new(),
+            ahead_at: 0,
+            ahead_left: 0,
+            take: 0,
+            spin_at: if drive == 0 { [0; 2] } else { SPIN_B.map(|s| (s * fs) as usize) },
             hum: [(phase.cos(), phase.sin()); HUM.len()],
             pan,
             target: pan,
@@ -262,45 +377,35 @@ impl Source {
 
     /// White noise from −1 to 1.
     fn white(&mut self) -> f32 {
-        let mut x = self.noise;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.noise = x;
-        x as i32 as f32 * (1.0 / 2_147_483_648.0)
+        white(&mut self.noise)
     }
 
-    /// A knock at its peak joins the tail of its kind.
-    fn join_tail(&mut self, fs: f32, knock: &'static Knock, gain: &[f32; BANDS]) {
-        let found = self.tails.iter().position(|t| t.is_some_and(|t| std::ptr::eq(t.knock, knock)));
-        let Some(i) = found.or_else(|| self.tails.iter().position(Option::is_none)) else { return };
-        let tail = self.tails[i].get_or_insert_with(|| Tail {
-            knock,
-            decay: knock.taus.map(|t| (-2000.0 / (t * fs)).exp()),
-            power: [0.0; BANDS],
-        });
-        for (p, g) in tail.power.iter_mut().zip(gain) {
-            *p += g * g;
+    /// Adds one of `takes`, not the one before, times `scale` to the sound
+    /// to come, from now on.
+    fn knock(&mut self, takes: &[Vec<f32>], scale: f32) {
+        let n = takes.len();
+        if n > 1 {
+            self.take = (self.take + 1 + (self.noise as usize >> 8) % (n - 1)) % n;
+            self.white();
         }
+        let sound = &takes[self.take % n];
+        let (end, start) = self.ahead.split_at_mut(self.ahead_at);
+        let wrap = sound.len().saturating_sub(start.len());
+        for (y, x) in start.iter_mut().chain(&mut end[..wrap]).zip(sound) {
+            *y += scale * x;
+        }
+        self.ahead_left = self.ahead_left.max(sound.len());
     }
 
-    /// The drive's sound for one sample: the tails added to `power`, which
-    /// shapes the noise in each band, and the resonances given `push`.
-    fn sample(&mut self, mut power: [f32; BANDS], push: [f32; MODES.len()]) -> f32 {
-        for slot in &mut self.tails {
-            let Some(tail) = slot else { continue };
-            let mut loudest = 0.0f32;
-            for ((p, t), d) in power.iter_mut().zip(tail.power.iter_mut()).zip(tail.decay.iter()) {
-                *p += *t;
-                *t *= d;
-                loudest = loudest.max(*t);
-            }
-            if loudest < SILENT {
-                *slot = None;
-            }
-        }
-
+    /// The drive's sound for one sample: the knocks', the noise in each band
+    /// at `power`, and the resonances given `push`.
+    fn sample(&mut self, power: [f32; BANDS], push: [f32; MODES.len()]) -> f32 {
         let mut out = 0.0;
+        if self.ahead_left > 0 {
+            out = std::mem::take(&mut self.ahead[self.ahead_at]);
+            self.ahead_at = (self.ahead_at + 1) % self.ahead.len();
+            self.ahead_left -= 1;
+        }
         // A silent drive costs no filtering.
         if power.iter().any(|&p| p > 0.0) {
             let n = self.white();
@@ -321,7 +426,8 @@ impl Source {
 
     /// Nothing playing.
     fn silence(&mut self) {
-        self.tails = [None; TAILS];
+        self.ahead.fill(0.0);
+        self.ahead_left = 0;
         for m in &mut self.modes {
             (m.y1, m.y2) = (0.0, 0.0);
         }
@@ -344,7 +450,8 @@ pub struct DriveSounds {
     idle_level: f32,
     sources: [Source; 2],
     voices: [Option<Voice>; VOICES],
-    spin: [f32; BANDS],
+    /// Worked out when the sounds are first turned on.
+    takes: Option<Takes>,
     // The motor: its line, the spindle's speed (0 to 1), each drive's disk,
     // clamped or not, with its noise fading in or out, and where each disk
     // is in its turn.
@@ -374,7 +481,7 @@ impl DriveSounds {
             idle_level: 1.0,
             sources: [Source::new(fs, 0), Source::new(fs, 1)],
             voices: [None; VOICES],
-            spin: SPIN.map(level),
+            takes: None,
             motor: false,
             speed: 0.0,
             clamped: [false; 2],
@@ -420,8 +527,16 @@ impl DriveSounds {
     }
 
     /// Turns the sounds on or off; they fade in or out. They start with the
-    /// drives as they are now, the spindle at its speed.
+    /// drives as they are now, the spindle at its speed. The first time on,
+    /// the sounds are worked out (`Takes`).
     pub fn set_on(&mut self, on: bool) {
+        if on && self.takes.is_none() {
+            let takes = Takes::new(self.fs);
+            for source in &mut self.sources {
+                source.ahead = vec![0.0; takes.longest];
+            }
+            self.takes = Some(takes);
+        }
         if on && !self.on {
             self.gain = self.volume;
             for source in &mut self.sources {
@@ -540,11 +655,11 @@ impl DriveSounds {
     }
 
     /// A knock `at` s from now, at `scale` of its level, ringing the frame
-    /// `ring` times as hard.
+    /// `ring` times as hard. Nothing plays before the sounds are worked out.
     fn knock(&mut self, drive: u8, at: f32, knock: &'static Knock, scale: f32, ring: f32) {
-        let gain = knock.gains.map(|g| level(g) * scale);
+        let Some(kind) = self.takes.as_ref().and_then(|t| t.find(knock)) else { return };
         let modes = knock.modes.map(|m| m * scale * ring);
-        let sound = Sound::Knock { knock, attack: self.samples(knock.attack).max(1), gain, modes };
+        let sound = Sound::Knock { kind, scale, attack: self.samples(knock.attack).max(1), modes };
         self.add(Voice { drive, wait: self.samples(at), pos: 0, sound });
     }
 
@@ -585,12 +700,11 @@ impl DriveSounds {
         self.since_access = self.since_access.saturating_add(1);
         self.gain += (self.volume - self.gain) / (FADE_SECS * self.fs);
 
-        // Each drive's power per band, from its spinning disk and its voices.
-        // A drive's sounds share its noise: power adds as it would for
-        // noises of their own.
+        // Each drive's power per band, from its rubs. A drive's rubs share
+        // its noise: power adds as it would for noises of their own.
         let mut power = [[0.0f32; BANDS]; 2];
         let mut push = [[0.0f32; MODES.len()]; 2];
-        let out = self.motor_sample(&mut power);
+        let out = self.motor_sample();
         for i in 0..VOICES {
             let Some(mut v) = self.voices[i] else { continue };
             if v.wait > 0 {
@@ -600,18 +714,18 @@ impl DriveSounds {
             }
             let d = v.drive as usize;
             let done = match &mut v.sound {
-                Sound::Knock { knock, attack, gain, modes } => {
+                Sound::Knock { kind, scale, attack, modes } => {
+                    if v.pos == 0
+                        && let Some(takes) = &self.takes
+                    {
+                        self.sources[d].knock(&takes.knocks[*kind].1, *scale);
+                    }
                     if v.pos < *attack {
-                        let rise = v.pos as f32 / *attack as f32;
-                        for (p, g) in power[d].iter_mut().zip(gain.iter()) {
-                            *p += g * g * rise * rise;
-                        }
                         false
                     } else {
                         for (p, m) in push[d].iter_mut().zip(modes.iter()) {
                             *p += m;
                         }
-                        self.sources[d].join_tail(self.fs, knock, gain);
                         true
                     }
                 }
@@ -653,9 +767,9 @@ impl DriveSounds {
         (left * g, right * g)
     }
 
-    /// Each drive's motor hum; its spinning disk's noise, added to `power`;
-    /// and at each turn of a disk, its swish.
-    fn motor_sample(&mut self, power: &mut [[f32; BANDS]; 2]) -> [f32; 2] {
+    /// Each drive's motor hum and its spinning disk's noise; and at each
+    /// turn of a disk, its swish.
+    fn motor_sample(&mut self) -> [f32; 2] {
         let dt = 1.0 / self.fs;
         if self.motor {
             self.speed += (1.0 - self.speed) * SPIN_UP * dt;
@@ -702,8 +816,12 @@ impl DriveSounds {
             let target = self.clamped[d] as u8 as f32;
             self.friction[d] += (target - self.friction[d]) * 20.0 * dt;
             let noise = heard * (EMPTY + (1.0 - EMPTY) * self.friction[d]);
-            for (p, g) in power[d].iter_mut().zip(self.spin.iter()) {
-                *p += g * g * noise * noise;
+            let mut spin = 0.0;
+            if let Some(takes) = &self.takes {
+                for (l, at) in takes.spin.iter().zip(&mut self.sources[d].spin_at) {
+                    spin += l[*at];
+                    *at = (*at + 1) % l.len();
+                }
             }
             if self.friction[d] > 0.05 {
                 self.turn[d] += TURNS_HZ * s * dt;
@@ -718,7 +836,7 @@ impl DriveSounds {
                 *p = (p.0 * c - p.1 * si, p.0 * si + p.1 * c);
                 hum += p.1 * a;
             }
-            out[d] = hum * heard;
+            out[d] = hum * heard + spin * noise;
         }
         out
     }
@@ -783,8 +901,32 @@ mod tests {
             assert!((0.2..0.6).contains(&peak(&eject)), "eject peak {}", peak(&eject));
             assert_eq!(s.speed, 0.0);
             assert!(!s.clamped[0]);
-            assert!(s.voices.iter().all(Option::is_none) && s.sources.iter().all(|s| s.tails.iter().all(Option::is_none)));
+            assert!(s.voices.iter().all(Option::is_none) && s.sources.iter().all(|s| s.ahead_left == 0));
             assert!(rms(&run(&mut s, 0.5)) < 1e-4, "quiet once all is done");
+        }
+    }
+
+    #[test]
+    fn spin_loops_run_on_with_no_seam() {
+        let takes = Takes::new(48_000.0);
+        for l in &takes.spin {
+            // From the end into the start is a step like any other.
+            let mean = l.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / (l.len() - 1) as f32;
+            let seam = (l[0] - l[l.len() - 1]).abs();
+            assert!(seam < 3.0 * mean, "seam {seam}, mean step {mean}");
+        }
+    }
+
+    #[test]
+    fn a_knock_plays_another_take_than_the_last() {
+        let mut s = DriveSounds::new(48_000.0);
+        s.set_on(true);
+        let mut last = usize::MAX;
+        for i in 0..50 {
+            s.event(DriveEvent::Step { drive: 0, phase: i & 3, stop: false }, true);
+            run(&mut s, 0.02);
+            assert_ne!(s.sources[0].take, last);
+            last = s.sources[0].take;
         }
     }
 
@@ -834,7 +976,7 @@ mod tests {
         assert!(fade[fade.len() / 2..].iter().all(|&x| x == 0.0));
         // The disk that was going in is clamped: its lever was on the way.
         assert!(s.clamped[1]);
-        assert!(s.voices.iter().all(Option::is_none) && s.sources.iter().all(|s| s.tails.iter().all(Option::is_none)));
+        assert!(s.voices.iter().all(Option::is_none) && s.sources.iter().all(|s| s.ahead_left == 0));
     }
 
     #[test]

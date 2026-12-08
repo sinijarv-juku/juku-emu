@@ -80,10 +80,29 @@ fn older_versions_are_refused() {
     let rom = load_rom();
     let file = state(&at_prompt(&rom));
     let mut m = Machine::new(&rom).unwrap();
-    for version in 1u32..snapshot::VERSION {
+    for version in 1u32..snapshot::OLDEST_VERSION {
         let old = rebuild(&file, |t, d| Some(if t == b"SNAP" { version.to_le_bytes().to_vec() } else { d.to_vec() }));
         assert_eq!(m.load_snapshot(&old), Err(SnapshotError::Old), "version {version}");
     }
+}
+
+/// Release 0.6.0 wrote version 5, whose PPI sections have no handshake
+/// byte and which has no printer.
+#[test]
+fn version_5_files_are_read() {
+    let rom = load_rom();
+    let a = at_prompt(&rom);
+    let file = state(&a);
+    let old = rebuild(&file, |t, d| match t {
+        b"SNAP" => Some(5u32.to_le_bytes().to_vec()),
+        b"PPI1" | b"PPI2" => Some(d[..4].to_vec()),
+        b"PRNT" => None,
+        _ => Some(d.to_vec()),
+    });
+    let mut b = Machine::new(&rom).unwrap();
+    b.load_snapshot(&old).unwrap();
+    assert_eq!(a.ram(), b.ram());
+    assert!(state(&a) == state(&b), "the machines went apart");
 }
 
 #[test]

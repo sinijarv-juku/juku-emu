@@ -5,6 +5,7 @@
 #import "Core.m"
 #import "Disks.m"
 #import "KeyboardWindow.m"
+#import "PrinterWindow.m"
 #import "Profiles.m"
 #import "Renderer.m"
 #import "Roms.m"
@@ -28,6 +29,7 @@
     NSString *_expansionPath;   // the expansion ROM plugged in, or nil
     SettingsWindow *_settingsWindow;
     KeyboardWindow *_keyboardWindow;
+    PrinterWindow *_printerWindow;
     JukuDap *_dap;              // the debug server, or NULL (spec §12.3)
     uint16_t _dapPort;          // its port
     uint16_t _dapArgPort;       // --debug-server[=port] on the command line, or 0
@@ -190,6 +192,8 @@ static void createMenubar(DiskDrives *disks)
     NSMenu *windowMenu = [[NSMenu alloc] initWithTitle:localized(@"Window Menu")];
     addMenuItem(windowMenu, @"Minimize", @selector(performMiniaturize:), @"");
     addMenuItem(windowMenu, @"Zoom", @selector(performZoom:), @"");
+    [windowMenu addItem:[NSMenuItem separatorItem]];
+    addMenuItem(windowMenu, @"Printer", @selector(togglePrinter:), @"P");
     [windowMenu addItem:[NSMenuItem separatorItem]];
     addMenuItem(windowMenu, @"Bring All to Front", @selector(arrangeInFront:), @"");
     [mainMenu setSubmenu:windowMenu forItem:windowMenuItem];
@@ -360,6 +364,11 @@ static void fatalError(NSString *message)
     }
 
     [_keyboardWindow toggle];
+}
+
+- (void)togglePrinter:(id)sender
+{
+    [_printerWindow toggle];
 }
 
 - (void)insertDisk:(NSMenuItem *)sender
@@ -557,6 +566,8 @@ static void fatalError(NSString *message)
 // still there. NO, with an alert naming `url`, if the file could not be used.
 - (BOOL)restoreSnapshot:(NSData *)file from:(NSURL *)url
 {
+    // The pages printed so far stay the window's.
+    [_printerWindow collect];
     int32_t error = juku_snapshot_load(_machine, [file bytes], [file length]);
 
     if (error) {
@@ -620,6 +631,7 @@ static void fatalError(NSString *message)
 
     [_disks attachRestoredDisks:names paths:paths];
     [[self emuView] machineRestored];
+    [_printerWindow machineRestored];
     return YES;
 }
 
@@ -809,6 +821,8 @@ static void fatalError(NSString *message)
     juku_set_drive_sounds_volume(_machine, (float)settingDouble(kSettingDriveSoundsVolume));
     juku_set_drive_sounds_spread(_machine, (float)settingDouble(kSettingDriveSoundsSpread));
     juku_set_drive_idle_mute(_machine, settingBool(kSettingDriveIdleMute));
+    juku_set_printer_sounds(_machine, settingBool(kSettingPrinterSounds));
+    juku_set_printer_sounds_volume(_machine, (float)settingDouble(kSettingPrinterSoundsVolume));
     juku_set_t32_fast_clock(_machine, settingBool(kSettingT32FastClock));
     [self applyDebugger];
 }
@@ -961,6 +975,11 @@ static void fatalError(NSString *message)
         return YES;
     }
 
+    if ([item action] == @selector(togglePrinter:)) {
+        [item setState:[_printerWindow visible] ? NSControlStateValueOn : NSControlStateValueOff];
+        return YES;
+    }
+
     if ([item action] == @selector(togglePause:)) {
         [item setState:[[self emuView] paused] ? NSControlStateValueOn : NSControlStateValueOff];
         return YES;
@@ -1099,6 +1118,8 @@ static void fatalError(NSString *message)
     // Without an output device the machine runs silently on the host clock.
     _audioOutput = [[AudioOutput alloc] initWithRing:_audio];
 
+    // It takes the printed pages from the start, open or not.
+    _printerWindow = [[PrinterWindow alloc] initWithMachine:_machine];
     _disks = [[DiskDrives alloc] initWithMachine:_machine];
     [_disks restoreDrives];
     createMenubar(_disks);

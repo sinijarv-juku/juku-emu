@@ -27,6 +27,7 @@ mod file_types;
 mod keyboard_picture;
 mod keyboard_window;
 mod keymap;
+mod printer_window;
 mod profiles;
 mod recent_disks;
 mod renderer;
@@ -36,6 +37,7 @@ mod settings_window;
 mod snapshots;
 mod strings;
 mod theme;
+mod tool_window;
 
 use std::cell::{Cell, RefCell};
 use std::os::windows::ffi::OsStrExt;
@@ -146,6 +148,7 @@ const ID_SHOW_PROFILES: u16 = 247;
 const ID_SIZE: u16 = 250; // + half steps: 252 is 1×, 256 is 3×
 const ID_CAPTURE_MOUSE: u16 = 270;
 const ID_KEYBOARD: u16 = 271;
+const ID_PRINTER: u16 = 272;
 const ID_RECENT: u16 = 300; // + RECENT_IDS × drive + the image's place in the list
 const RECENT_IDS: u16 = 100;
 const ID_PROFILE: u16 = 600; // + the profile's place in the CRT Profile menu
@@ -153,7 +156,7 @@ const PROFILE_IDS: u16 = 100;
 
 /// The Left Alt shortcuts (§11.3): a key's virtual-key code and Shift.
 /// Zoom In and Out are the keys that type + and − (`zoom_shortcut`).
-const SHORTCUTS: [(u16, bool, u16); 18] = [
+const SHORTCUTS: [(u16, bool, u16); 19] = [
     (b'O' as u16, false, ID_OPEN_SNAPSHOT),
     (b'S' as u16, true, ID_SAVE_SNAPSHOT),
     (b'S' as u16, false, ID_QUICK_SAVE),
@@ -167,6 +170,7 @@ const SHORTCUTS: [(u16, bool, u16); 18] = [
     (b'R' as u16, false, ID_RESET),
     (b'R' as u16, true, ID_POWER_CYCLE),
     (b'P' as u16, false, ID_PAUSE),
+    (b'P' as u16, true, ID_PRINTER),
     (b'W' as u16, false, ID_WARP),
     (b'1' as u16, false, ID_INSERT),
     (b'2' as u16, false, ID_INSERT + 1),
@@ -356,6 +360,9 @@ fn create_menu_bar() -> Result<HMENU> {
         unsafe { AppendMenuW(view, MF_STRING, (ID_SIZE as u32 + halves) as usize, &HSTRING::from(menu_text(&title)))? };
     }
 
+    add_separator(view)?;
+    // The Mac's Window menu holds it, which Windows has not.
+    add_item(view, ID_PRINTER, "Printer", "Alt+Shift+P")?;
     add_separator(view)?;
     add_item(view, ID_FULL_SCREEN, "Enter Full Screen", "Alt+Enter")?;
 
@@ -607,6 +614,7 @@ pub fn update_menu(menu: HMENU) {
     check(ID_WARP, warp);
     check(ID_CAPTURE_MOUSE, captured);
     check(ID_KEYBOARD, keyboard_window::visible());
+    check(ID_PRINTER, printer_window::visible());
     enable(ID_QUICK_LOAD, snapshots::can_quick_load());
     enable(ID_SAVE_QUICK_SAVE_AS, snapshots::can_quick_load());
 
@@ -803,6 +811,7 @@ pub fn command(hwnd: HWND, id: u16) {
             emu_window::with_emu(|emu| emu.toggle_mouse_capture());
         }
         ID_KEYBOARD => keyboard_window::toggle(hwnd),
+        ID_PRINTER => printer_window::toggle(hwnd),
         // Warm, like the hardware button, and cold.
         ID_RESET => {
             emu_window::with_emu(|emu| emu.machine().reset(false));
@@ -1127,7 +1136,7 @@ fn main() {
     let mut roms = InstalledRoms::new(rom_name);
     alerts.extend(roms.apply(&mut machine));
     settings::apply_ram_disk(&mut machine);
-    settings::apply_drive_sounds(&mut machine);
+    settings::apply_sounds(&mut machine);
     settings::apply_t32_clock(&mut machine);
 
     // The disks of the last run go back in before the machine runs, so it

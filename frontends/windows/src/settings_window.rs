@@ -130,7 +130,7 @@ const SPREAD_NOTE: &str = "The two drives sat side by side in the disk unit unde
 // The rows of SettingsWindow.m's panes, in its order, with Windows' own at
 // the end of General. The Display pane's paired sliders are a row each, the
 // second beside the first (`place`).
-const ROWS: [Row; 47] = [
+const ROWS: [Row; 49] = [
     Row { pane: GENERAL, label: Some("Mouse Speed:"), control: Control::Slider(MOUSE_SENSITIVITY, 0.1, 2.0), extra: 0 },
     Row { pane: GENERAL, label: Some("Language:"), control: Control::Language, extra: 12 },
     Row { pane: GENERAL, label: None, control: Control::Note("Takes effect the next time Juku opens."), extra: -4 },
@@ -173,6 +173,8 @@ const ROWS: [Row; 47] = [
     Row { pane: SOUND, label: None, control: Control::Note(SPREAD_NOTE), extra: -4 },
     // The note goes with the slider above it, not with the checkbox below.
     Row { pane: SOUND, label: None, control: Control::Check(DRIVE_IDLE_MUTE, "Fade Out the Motor When Idle for 10 s", false), extra: 4 },
+    Row { pane: SOUND, label: Some("Printer:"), control: Control::Check(PRINTER_SOUNDS, "Printer Sounds", true), extra: 12 },
+    Row { pane: SOUND, label: Some("Printer Volume:"), control: Control::Slider(PRINTER_SOUNDS_VOLUME, 0.0, 2.0), extra: 0 },
     Row { pane: MACHINE, label: Some("System ROM:"), control: Control::SystemRom, extra: 0 },
     Row { pane: MACHINE, label: None, control: Control::Note("Changing the ROM restarts the machine."), extra: -4 },
     Row { pane: MACHINE, label: Some("Expansion ROM:"), control: Control::ExpansionRom, extra: 12 },
@@ -242,7 +244,7 @@ fn default_value(key: &str) -> f64 {
     match key {
         CRT_BRIGHTNESS | CRT_CONTRAST | CRT_H_POSITION | CRT_V_POSITION | CRT_H_SIZE | CRT_V_SIZE | CRT_H_LINEARITY | CRT_V_LINEARITY
         | CRT_PINCUSHION | CRT_SCANLINES | CRT_GLOW | CRT_ROOM => profiles::number(&d, key),
-        DRIVE_SOUNDS_VOLUME => 1.0,
+        DRIVE_SOUNDS_VOLUME | PRINTER_SOUNDS_VOLUME => 1.0,
         DRIVE_SOUNDS_SPREAD => juku::drive_sound::SPREAD as f64,
         _ => DEFAULT_MOUSE_SENSITIVITY,
     }
@@ -1197,6 +1199,10 @@ pub fn refresh() {
         let drives = settings::bool_setting(DRIVE_SOUNDS, true);
         for row in ROWS.iter().enumerate().filter(|(_, r)| matches!(r.control, Control::Slider(DRIVE_SOUNDS_VOLUME | DRIVE_SOUNDS_SPREAD, ..) | Control::Check(DRIVE_IDLE_MUTE, ..))) {
             enable(w.hwnd, w.controls[row.0], drives);
+        }
+        let printer = settings::bool_setting(PRINTER_SOUNDS, true);
+        for row in ROWS.iter().enumerate().filter(|(_, r)| matches!(r.control, Control::Slider(PRINTER_SOUNDS_VOLUME, ..))) {
+            enable(w.hwnd, w.controls[row.0], printer);
         }
         let changed = available != w.key_click_available;
         w.key_click_available = available;

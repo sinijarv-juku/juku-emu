@@ -108,6 +108,9 @@
 "Drive Separation:" = "Drive Separation:";
 "The two drives sat side by side in the disk unit under the monitor, A: on the left. The default places them as heard from in front of the monitor." = "The two drives sat side by side in the disk unit under the monitor, A: on the left. The default places them as heard from in front of the monitor.";
 "Fade Out the Motor When Idle for 10 s" = "Fade Out the Motor When Idle for 10 s";
+"Printer:" = "Printer:";
+"Printer Sounds" = "Printer Sounds";
+"Printer Volume:" = "Printer Volume:";
 "Keyboard" = "Keyboard";
 "Juku E5101 keyboard" = "Juku E5101 keyboard";
 "Click a key to press it. SHIFT and CTRL stay down until the next key." = "Click a key to press it. SHIFT and CTRL stay down until the next key.";
@@ -188,6 +191,22 @@
 "The snapshot could not be saved as “%@”." = "The snapshot could not be saved as “%@”.";
 "Cancel" = "Cancel";
 "Disk %@.juk" = "Disk %@.juk";
+"Printer" = "Printer";
+"Printed pages come here." = "Printed pages come here.";
+"Page %ld" = "Page %ld";
+"Eject Sheet" = "Eject Sheet";
+"Export…" = "Export…";
+"Export All…" = "Export All…";
+"Remove" = "Remove";
+"PNG, 300 dpi" = "PNG, 300 dpi";
+"Format:" = "Format:";
+"Printout" = "Printout";
+"The pages could not be saved as “%@”." = "The pages could not be saved as “%@”.";
+"Previous Page" = "Previous Page";
+"Next Page" = "Next Page";
+"Page %ld of %ld" = "Page %ld of %ld";
+"Fit Page" = "Fit Page";
+"Fit Width" = "Fit Width";
 
 /* Windows only (frontends/windows) */
 "Exit" = "Exit";
@@ -256,6 +275,7 @@
 "&Clear Menu" = "&Clear Menu";
 "&Capture Mouse" = "&Capture Mouse";
 "&Keyboard" = "&Keyboard";
+"&Printer" = "Prin&ter";
 "&CRT Effects" = "&CRT Effects";
 "&Enter Full Screen" = "Enter &Full Screen";
 "&Exit Full Screen" = "Exit &Full Screen";

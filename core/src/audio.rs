@@ -7,13 +7,15 @@
 //! the audio thread never touches the machine. The ring holds stereo frames:
 //! the speaker is in the middle, and the floppy drives' sounds
 //! ([`DriveSounds`]), mixed in after the speaker's filters, are panned to
-//! where each drive was.
+//! where each drive was. The printer's ([`PrinterSounds`]) are mixed in the
+//! middle.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::drive_sound::{DriveEvent, DriveSounds};
 use crate::machine::CPU_HZ;
+use crate::printer::sound::{Event as PrinterEvent, PrinterSounds};
 
 const RING_SIZE: usize = 8192;
 
@@ -117,6 +119,7 @@ pub struct Speaker {
     lp_y: f32,
     lp_a: f32,
     drives: DriveSounds,
+    printer: PrinterSounds,
 }
 
 impl Speaker {
@@ -137,6 +140,7 @@ impl Speaker {
             lp_y: 0.0,
             lp_a: 1.0 - (-2.0 * std::f32::consts::PI * 8000.0 / fs).exp(),
             drives: DriveSounds::new(fs),
+            printer: PrinterSounds::new(fs),
         }
     }
 
@@ -147,7 +151,34 @@ impl Speaker {
         self.muted = muted;
         if muted {
             self.drives.settle();
+            self.printer.settle();
         }
+    }
+
+    pub fn printer_sounds(&self) -> bool {
+        self.printer.on()
+    }
+
+    pub fn set_printer_sounds(&mut self, on: bool) {
+        self.printer.set_on(on);
+    }
+
+    pub fn set_printer_volume(&mut self, volume: f32) {
+        self.printer.set_volume(volume);
+    }
+
+    /// What the printer's mechanism will do, heard at its times; dropped
+    /// with the sounds off or muted.
+    pub fn printer_events(&mut self, events: impl IntoIterator<Item = PrinterEvent>) {
+        if self.ring.is_some() && self.printer.on() && !self.muted {
+            self.printer.add(events);
+        }
+    }
+
+    /// The printer's sounds stop, with nothing to come (a snapshot was
+    /// restored).
+    pub fn settle_printer(&mut self) {
+        self.printer.settle();
     }
 
     pub fn drive_sounds(&self) -> bool {
@@ -215,7 +246,7 @@ impl Speaker {
         while self.sample_end <= now {
             self.acc += level * (self.sample_end - self.last) as f64;
             let s = (self.acc / CPU_HZ as f64) as f32;
-            self.emit(s);
+            self.emit(s, self.sample_end / self.rate);
             self.acc = 0.0;
             self.last = self.sample_end;
             self.sample_end += CPU_HZ;
@@ -224,7 +255,9 @@ impl Speaker {
         self.last = now;
     }
 
-    fn emit(&mut self, x: f32) {
+    /// Queues the speaker's sample `x`, which ends at CPU cycle `t`, with
+    /// the drives' and the printer's.
+    fn emit(&mut self, x: f32, t: u64) {
         let y = x - self.hp_x + self.hp_r * self.hp_y;
         self.hp_x = x;
         self.hp_y = y;
@@ -234,7 +267,8 @@ impl Speaker {
         {
             let speaker = self.lp_y * GAIN;
             let (left, right) = self.drives.sample();
-            ring.push(speaker + left, speaker + right);
+            let middle = speaker + self.printer.sample(t);
+            ring.push(middle + left, middle + right);
         }
     }
 }

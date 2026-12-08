@@ -187,6 +187,8 @@ extern void             juku_set_drive_sounds(JukuMachine *m, bool on);   // mot
 extern void             juku_set_drive_sounds_volume(JukuMachine *m, float volume);   // 0–2, 1 by default
 extern void             juku_set_drive_sounds_spread(JukuMachine *m, float spread);   // 0–1, 0.25 by default
 extern void             juku_set_drive_idle_mute(JukuMachine *m, bool on);   // motor fades out 10 s after the last command
+extern void             juku_set_printer_sounds(JukuMachine *m, bool on);   // pins, carriage, paper feed
+extern void             juku_set_printer_sounds_volume(JukuMachine *m, float volume);   // 0–2, 1 by default
 extern void             juku_set_dip(JukuMachine *m, uint8_t bank, uint8_t value);
 extern void             juku_mouse(JukuMachine *m, int32_t dx, int32_t dy, uint8_t buttons);   // +y down; bit 1 left, bit 0 right
 extern bool             juku_mouse_enabled(const JukuMachine *m);    // software has IR6 unmasked
@@ -222,6 +224,45 @@ extern int32_t          juku_snapshot_load(JukuMachine *m, const uint8_t *data, 
 // 0 with *out NULL if the file has no such section; *out points into data.
 extern int32_t          juku_snapshot_section(const uint8_t *data, size_t len, const uint8_t tag[4],
                                               const uint8_t **out, size_t *out_len);
+
+// The printer (MD §10.7, spec §6.10). Positions are in the sheet's units,
+// 1/1440" across and 1/432" down. A printed sheet the host takes is its
+// own until juku_sheet_free; files from the core go back with
+// juku_bytes_free.
+typedef struct JukuSheet JukuSheet;
+
+typedef struct {
+    uint32_t sheet;             // changes when a new sheet goes in
+    size_t   strikes;           // strikes the head has printed on the sheet
+    int32_t  width, height;
+    int32_t  head_x, head_y;    // the head across the sheet, and the top pin's place
+} JukuPrinterState;
+
+extern void             juku_printer_state(JukuMachine *m, JukuPrinterState *out);
+// Draws the strikes printed on the sheet from the `from`th on into a grey picture, 255 the paper.
+extern void             juku_printer_draw(JukuMachine *m, size_t from, uint32_t dpi, uint8_t *pixels, size_t width, size_t height);
+// The printer seen from the front (printer::drawing), in two layers of
+// drawing commands like the keyboard's, the sheet's picture between them.
+// Drawing units are millimetres, y down; the picture is as high as the view.
+typedef struct {
+    float height;               // the view's height in drawing units
+    float sheet_width, sheet_height;
+    float head_x, head_y;       // in the sheet's units, eased by the window
+} JukuPrinterScene;
+
+enum { JukuPrinterBehind = 0, JukuPrinterFront = 1 };
+
+extern float            juku_printer_picture_width(void);
+extern void             juku_printer_paper(const JukuPrinterScene *scene, float rect[4]);   // x, y, width, height
+extern size_t           juku_printer_picture(const JukuPrinterScene *scene, uint32_t layer, uint8_t *out, size_t capacity);
+extern void             juku_printer_eject(JukuMachine *m);   // the paper release: the sheet goes to the printed ones
+extern JukuSheet       *juku_printer_take(JukuMachine *m);   // the oldest printed sheet not taken, or NULL
+extern void             juku_sheet_free(JukuSheet *s);
+extern void             juku_sheet_size(const JukuSheet *s, uint32_t dpi, size_t *width, size_t *height);
+extern void             juku_sheet_draw(const JukuSheet *s, uint32_t dpi, uint8_t *pixels, size_t width, size_t height);
+extern uint8_t         *juku_sheet_png(const JukuSheet *s, uint32_t dpi, size_t *len);
+extern uint8_t         *juku_sheets_pdf(const JukuSheet *const *sheets, size_t count, size_t *len);
+extern void             juku_bytes_free(uint8_t *data, size_t len);
 
 // Debug server (spec §12): DAP on 127.0.0.1, with non-blocking sockets and no
 // threads. Poll it on every tick, after running the machine. Poll and

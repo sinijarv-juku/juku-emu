@@ -486,12 +486,12 @@ impl Emu {
 
     /// The settings changed (the Mac's applySettings and the view's
     /// NSUserDefaultsDidChangeNotification): the ROMs, the RAM disk card,
-    /// the key click, the drive sounds, the T3.2 clock, the picture and the
+    /// the key click, the drive and printer sounds, the T3.2 clock, the picture and the
     /// mouse speed follow them. Returns what could not be applied.
     pub fn apply_settings(&mut self) -> Vec<Alert> {
         let alerts = self.roms.apply(&mut self.machine);
         settings::apply_ram_disk(&mut self.machine);
-        settings::apply_drive_sounds(&mut self.machine);
+        settings::apply_sounds(&mut self.machine);
         settings::apply_t32_clock(&mut self.machine);
         self.crt = settings::crt_settings();
         self.show_test_pattern = settings::bool_setting(settings::CRT_TEST_PATTERN, false);
@@ -1168,6 +1168,7 @@ impl Emu {
     pub fn tick(&mut self, now: f64) {
         self.run_until(now);
         crate::keyboard_window::follow(&self.machine);
+        crate::printer_window::follow(&mut self.machine);
 
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return; // what is on the screen when it comes back is drawn then
