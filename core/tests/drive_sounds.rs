@@ -20,6 +20,10 @@ struct Rig {
     ring: Arc<AudioRing>,
     left: Vec<f32>,
     right: Vec<f32>,
+    /// Slices that ran nothing, the CPU held for the FDC, and the most
+    /// samples a slice made more or fewer than its time's.
+    held: usize,
+    off_pace: f64,
 }
 
 impl Rig {
@@ -27,15 +31,20 @@ impl Rig {
         let ring = Arc::new(AudioRing::new(RATE, 0));
         let mut m = Machine::with_audio(rom, Some(ring.clone())).unwrap();
         m.set_drive_sounds(sounds);
-        Rig { m, ring, left: Vec::new(), right: Vec::new() }
+        Rig { m, ring, left: Vec::new(), right: Vec::new(), held: 0, off_pace: 0.0 }
     }
 
     /// Runs in 20 ms slices, well within the ring.
     fn run(&mut self, secs: f64) {
         let end = self.m.cycles() + (secs * CPU_HZ as f64) as u64;
         while self.m.cycles() < end {
-            self.m.run_cycles((CPU_HZ / 50).min(end - self.m.cycles()));
+            let slice = (CPU_HZ / 50).min(end - self.m.cycles());
+            if self.m.run_cycles(slice) == 0 {
+                self.held += 1;
+            }
             let (start, n) = (self.left.len(), self.ring.fill());
+            let pace = (n as f64 - (slice * RATE as u64) as f64 / CPU_HZ as f64).abs();
+            self.off_pace = self.off_pace.max(pace);
             self.left.resize(start + n, 0.0);
             self.right.resize(start + n, 0.0);
             self.ring.pull(&mut self.left[start..], &mut self.right[start..]);
@@ -180,6 +189,76 @@ fn ekdos_boot_steps_the_head() {
     let sound = added(on, off, 0.0, len);
     println!("{len:.1} s, drive sounds {sound}");
     assert!(sound > 0.005);
+}
+
+/// While the CPU is held for the FDC, the machine runs ahead of real time
+/// and then runs nothing until real time catches up; the sound keeps to real
+/// time throughout, so that the host's audio does not run dry.
+#[test]
+fn sound_keeps_pace_while_held() {
+    let Some(image) = test_file(PROGRAMS_DISK) else { return };
+    let rom = load_rom();
+    let mut r = Rig::new(&rom, true);
+    r.m.insert_disk(0, image, true).unwrap();
+    r.run_until(&rom, 10.0, |l| l.starts_with('*'));
+    r.type_text("t");
+    r.run_until(&rom, 5.0, |l| l.contains("<D>isk"));
+    r.type_text("dd");
+    r.run_until(&rom, 10.0, |l| l.starts_with("A>"));
+    r.type_text("dir\r");
+    r.run(3.0);
+    println!("{} slices held, at most {:.2} samples off", r.held, r.off_pace);
+    assert!(r.held > 0, "the CPU was held");
+    assert!(r.off_pace < 1.5, "{} samples off", r.off_pace);
+}
+
+/// A tone that goes on while the CPU is held for the FDC is heard all the
+/// way through the wait, at its pace.
+#[test]
+fn tone_plays_on_while_held() {
+    let Some(image) = test_file(PROGRAMS_DISK) else { return };
+    let rom = load_rom();
+    let mut r = Rig::new(&rom, false);
+    r.m.insert_disk(0, image, true).unwrap();
+    r.run_until(&rom, 10.0, |l| l.starts_with('*'));
+    r.type_text("t");
+    r.run_until(&rom, 5.0, |l| l.contains("<D>isk"));
+    r.type_text("dd");
+    r.run_until(&rom, 10.0, |l| l.starts_with("A>"));
+    r.run(0.5);
+    // A 1 kHz tone, then Read Sector of sector 1 into 2000h, whose first
+    // byte holds the CPU until the sector comes round, then on for ever.
+    let at = 0x4000u16;
+    #[rustfmt::skip]
+    let code = [
+        0xF3,                   // di
+        0x3E, 0x76, 0xD3, 0x1B, // mvi a, 76h / out 1bh: T3.1 in mode 3
+        0x3E, 0xD0, 0xD3, 0x19, // mvi a, 0d0h / out 19h
+        0x3E, 0x07, 0xD3, 0x19, // mvi a, 07h / out 19h: 2 MHz / 2000
+        0x3E, 0x01, 0xD3, 0x1E, // mvi a, 1 / out 1eh: sector 1
+        0x3E, 0x80, 0xD3, 0x1C, // mvi a, 80h / out 1ch: Read Sector
+        0x21, 0x00, 0x20,       // lxi h, 2000h
+        0x0E, 0x80,             // mvi c, 128
+        0xDB, 0x1F,             // in 1fh
+        0x77, 0x23, 0x0D,       // mov m, a / inx h / dcr c
+        0xC2, 0x1A, 0x40,       // jnz 401ah
+        0xC3, 0x22, 0x40,       // jmp $
+    ];
+    for (i, &b) in code.iter().enumerate() {
+        r.m.poke(at + i as u16, b);
+    }
+    r.m.cpu_mut().pc = at;
+    let (from, held) = (r.left.len(), r.held);
+    r.run(0.5);
+    assert!(r.held > held, "the CPU was held");
+    assert!(r.off_pace < 1.5, "{} samples off", r.off_pace);
+    // Skip the tone's first 10 ms, while the filters settle.
+    let quietest = r.left[from + RATE as usize / 100..]
+        .chunks(RATE as usize / 200)
+        .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt())
+        .fold(f32::MAX, f32::min);
+    println!("{} slices held, quietest 5 ms of the tone {quietest}", r.held - held);
+    assert!(quietest > 0.05, "the tone stopped: {quietest}");
 }
 
 /// With the idle motor muted, EKDOS at its prompt leaves the drive alone,

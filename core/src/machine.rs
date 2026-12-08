@@ -88,7 +88,7 @@ const IRQ_MOUSE: u8 = 6;
 /// there ends the command, and with it the wait, after five revolutions and
 /// the head settling. So this only stops a wait that would never end, where
 /// the real board would hang; the access then completes.
-const MAX_FDC_STALL: u64 = 6 * crate::floppy::REV_CYCLES;
+pub(crate) const MAX_FDC_STALL: u64 = 6 * crate::floppy::REV_CYCLES;
 
 /// When, in an instruction, an I/O port is read or written: in T2 of its
 /// third machine cycle, 8 T-states after the instruction starts.
@@ -369,7 +369,7 @@ impl Machine {
         let motor = s.fdc.motor();
         s.fdc.reset();
         if motor {
-            s.speaker.drive_event(s.cycles, DriveEvent::Motor(false), true);
+            s.speaker.drive_event(s.heard(s.cycles), DriveEvent::Motor(false), true);
         }
         s.set_mode(0);
         s.update_speaker(s.cycles);
@@ -398,9 +398,10 @@ impl Machine {
         // so they are only brought up to date here and when PIT #3 is
         // accessed.
         self.sys.sync_pit(PIT3);
-        self.sys.drive_sounds(self.sys.cycles);
+        let heard = self.sys.heard(self.sys.cycles);
+        self.sys.drive_sounds(heard);
         self.sys.printer_sounds(self.sys.cycles);
-        self.sys.speaker.advance(self.sys.cycles);
+        self.sys.speaker.advance(heard);
         self.sys.cycles - start
     }
 
@@ -1017,7 +1018,7 @@ impl Machine {
         s.kbd.set_key(keyboard::KEY_CAPS, false);
         s.caps.rearm(&mut s.kbd);
         s.mouse.catch_up(s.cycles);
-        s.speaker.restart(s.cycles);
+        s.speaker.restart(s.target);
         let disks = [0, 1].map(|d| s.fdc.drives[d].disk.is_some());
         s.speaker.sync_drives(s.fdc.motor(), disks);
         s.speaker.settle_printer();
@@ -1160,13 +1161,25 @@ impl System {
         }
     }
 
-    /// Speaker level = PIT #3 OUT1, at full or half volume by PA4 (MD §9).
+    /// Where the sound is at cycle `t`: no later than the run's target.
+    /// While the CPU is held for the FDC (`forgive`), the machine is ahead
+    /// of real time, and the next runs run nothing until the target catches
+    /// up; the sound is let out up to the target, so that it comes at an
+    /// even pace rather than the whole wait at once and then nothing. The
+    /// timers run on through the wait, and the speaker's level is known
+    /// ahead (`Speaker::set_level`), so a tone plays on as it would.
+    fn heard(&self, t: u64) -> u64 {
+        t.min(self.target)
+    }
+
+    /// Speaker level = PIT #3 OUT1, at full or half volume by PA4 (MD §9),
+    /// from cycle `t`.
     fn update_speaker(&mut self, t: u64) {
-        if self.speaker.drive_sounds() {
-            self.drive_sounds(t);
-        }
         if self.speaker.printer_sounds() {
             self.printer_sounds(t);
+        }
+        if self.speaker.drive_sounds() {
+            self.drive_sounds(self.heard(t));
         }
         let level = match (self.pit[PIT3].out(1), self.ppi1.a & 0x10 != 0) {
             (false, _) => 0.0,
@@ -1176,15 +1189,16 @@ impl System {
         self.speaker.set_level(t, level);
     }
 
-    /// Brings the FDC up to cycle `t` and hands what its drives did to the
-    /// speaker, before the speaker gets that far, so that each sound starts
-    /// on time. Advancing the FDC early changes nothing: its events happen
-    /// at their own times whenever it is advanced.
+    /// Brings the FDC up to cycle `t` and hands what its drives did until
+    /// then to the speaker, before the speaker gets that far, so that each
+    /// sound starts on time. Advancing the FDC early changes nothing: its
+    /// events happen at their own times whenever it is advanced. It may be
+    /// past `t` already, held ahead of the sound (`heard`): what it did
+    /// after `t` is kept for later.
     fn drive_sounds(&mut self, t: u64) {
         self.fdc.advance(t);
-        for &(at, event) in self.fdc.take_sounds() {
-            self.speaker.drive_event(at.min(t), event, true);
-        }
+        let speaker = &mut self.speaker;
+        self.fdc.take_sounds(t, |at, event| speaker.drive_event(at, event, true));
     }
 
     /// Brings the printer up to cycle `t` and hands what its mechanism will
@@ -1206,7 +1220,7 @@ impl System {
     /// The host put a disk in or took one out. Disks put in before the
     /// machine first runs were in their drives already: they make no sound.
     fn disk_sound(&mut self, event: DriveEvent) {
-        self.speaker.drive_event(self.cycles, event, self.cycles > 0);
+        self.speaker.drive_event(self.heard(self.cycles), event, self.cycles > 0);
     }
 
     fn clock_pit(&mut self, pit: usize, ch: usize) {

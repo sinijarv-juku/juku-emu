@@ -1,8 +1,11 @@
 //! Speaker → PCM.
 //!
 //! The speaker level is a step function of emulated time. [`Speaker`] box-
-//! filters it into samples at the host rate, shapes them like a small speaker
-//! (DC block, gentle low-pass) and pushes them into an [`AudioRing`], which the
+//! filters it into samples at the host rate, which wait until the machine
+//! lets them out: the level can be known ahead of the time heard, while the
+//! CPU is held for the floppy disk controller. It then shapes them like a
+//! small speaker (DC block, gentle low-pass) and pushes them into an
+//! [`AudioRing`], which the
 //! host's audio thread drains. The ring is a separate, shared heap object, so
 //! the audio thread never touches the machine. The ring holds stereo frames:
 //! the speaker is in the middle, and the floppy drives' sounds
@@ -10,11 +13,12 @@
 //! where each drive was. The printer's ([`PrinterSounds`]) are mixed in the
 //! middle.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::drive_sound::{DriveEvent, DriveSounds};
-use crate::machine::CPU_HZ;
+use crate::machine::{CPU_HZ, MAX_FDC_STALL};
 use crate::printer::sound::{Event as PrinterEvent, PrinterSounds};
 
 const RING_SIZE: usize = 8192;
@@ -112,6 +116,10 @@ pub struct Speaker {
     last: u64,
     sample_end: u64,
     acc: f64,
+    /// The samples box-filtered but not yet let out, oldest first: the last
+    /// one ends at `sample_end` less one sample. As many as a wait for the
+    /// FDC are kept without allocating.
+    ahead: VecDeque<f32>,
     // Filters: DC-blocking high-pass, then a 1-pole low-pass.
     hp_x: f32,
     hp_y: f32,
@@ -127,13 +135,16 @@ impl Speaker {
         let rate = ring.as_ref().map_or(48_000, |r| r.sample_rate().max(1)) as u64;
         let fs = rate as f32;
         Speaker {
-            ring,
             muted: false,
             rate,
             level: 0.0,
             last: 0,
             sample_end: CPU_HZ,
             acc: 0.0,
+            ahead: VecDeque::with_capacity(match ring {
+                Some(_) => ((MAX_FDC_STALL + CPU_HZ / 10) * rate / CPU_HZ) as usize,
+                None => 0,
+            }),
             hp_x: 0.0,
             hp_y: 0.0,
             hp_r: 1.0 - 2.0 * std::f32::consts::PI * 20.0 / fs,
@@ -141,6 +152,7 @@ impl Speaker {
             lp_a: 1.0 - (-2.0 * std::f32::consts::PI * 8000.0 / fs).exp(),
             drives: DriveSounds::new(fs),
             printer: PrinterSounds::new(fs),
+            ring,
         }
     }
 
@@ -217,24 +229,44 @@ impl Speaker {
 
     /// Moves the speaker's clock to CPU cycle `t`, which may be earlier than
     /// its own (a snapshot was restored), as if the level had been the same
-    /// since the start of the current sample. The filters carry on, so the
-    /// output does not click.
+    /// since the start of the current sample. The samples not yet let out
+    /// are dropped. The filters carry on, so the output does not click.
     pub fn restart(&mut self, t: u64) {
+        self.ahead.clear();
         self.last = t * self.rate;
         self.sample_end = (self.last / CPU_HZ + 1) * CPU_HZ;
         self.acc = self.level as f64 * (self.last + CPU_HZ - self.sample_end) as f64;
     }
 
-    /// Changes the level at CPU cycle `t`.
+    /// Changes the level at CPU cycle `t`, which may be ahead of the
+    /// samples let out.
     pub fn set_level(&mut self, t: u64, level: f32) {
         if level != self.level {
-            self.advance(t);
+            self.filter_to(t);
             self.level = level;
         }
     }
 
-    /// Emits all samples that end at or before CPU cycle `t`.
+    /// Lets out all samples that end at or before CPU cycle `t`, with the
+    /// drives' and the printer's sounds.
     pub fn advance(&mut self, t: u64) {
+        if self.ring.is_none() {
+            return;
+        }
+        self.filter_to(t);
+        let now = t * self.rate;
+        let mut end = self.sample_end - self.ahead.len() as u64 * CPU_HZ;
+        while end <= now
+            && let Some(x) = self.ahead.pop_front()
+        {
+            self.emit(x, end / self.rate);
+            end += CPU_HZ;
+        }
+    }
+
+    /// Box-filters the level into the samples that end at or before CPU
+    /// cycle `t`, to be let out by `advance`.
+    fn filter_to(&mut self, t: u64) {
         if self.ring.is_none() {
             return;
         }
@@ -245,8 +277,7 @@ impl Speaker {
         let level = self.level as f64;
         while self.sample_end <= now {
             self.acc += level * (self.sample_end - self.last) as f64;
-            let s = (self.acc / CPU_HZ as f64) as f32;
-            self.emit(s, self.sample_end / self.rate);
+            self.ahead.push_back((self.acc / CPU_HZ as f64) as f32);
             self.acc = 0.0;
             self.last = self.sample_end;
             self.sample_end += CPU_HZ;
@@ -319,6 +350,24 @@ mod tests {
         let mut s = Speaker::new(Some(ring.clone()));
         s.advance(CPU_HZ / 10);
         assert_eq!(ring.fill(), 4800);
+    }
+
+    #[test]
+    fn level_ahead_waits_to_be_let_out() {
+        let ring = Arc::new(AudioRing::new(48_000, 0));
+        let mut s = Speaker::new(Some(ring.clone()));
+        s.hp_r = 1.0;
+        s.lp_a = 1.0;
+        // Known up to 250 cycles, let out up to 125: 3 samples, then 3 more.
+        s.set_level(0, 1.0);
+        s.set_level(125, 0.0);
+        s.set_level(250, 1.0);
+        s.advance(125);
+        assert_eq!(ring.fill(), 3);
+        s.advance(250);
+        let (mut left, mut right) = ([0.0f32; 6], [0.0f32; 6]);
+        assert_eq!(ring.pull(&mut left, &mut right), 6);
+        assert_eq!(left, [GAIN, GAIN, GAIN, 0.0, 0.0, 0.0]);
     }
 
     #[test]

@@ -287,10 +287,16 @@ impl Fdc {
         }
     }
 
-    /// The drive sounds kept since the machine last took them, oldest first;
-    /// they are then gone from here.
-    pub fn take_sounds(&mut self) -> &[(u64, DriveEvent)] {
-        &self.sounds[..std::mem::take(&mut self.sound_count)]
+    /// Hands `f` the drive sounds kept until cycle `t`, oldest first; they
+    /// are then gone from here, and those after `t` are kept.
+    pub fn take_sounds(&mut self, t: u64, mut f: impl FnMut(u64, DriveEvent)) {
+        let kept = &self.sounds[..self.sound_count];
+        let n = kept.iter().take_while(|&&(at, _)| at <= t).count();
+        for &(at, event) in &kept[..n] {
+            f(at, event);
+        }
+        self.sounds.copy_within(n..self.sound_count, 0);
+        self.sound_count -= n;
     }
 
     /// The selected drive: none while the motor/enable line is off.
