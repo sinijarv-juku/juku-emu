@@ -32,7 +32,8 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 // A printed sheet, which the window holds once the core has given it up.
 @interface PrintedPage: NSObject
 @property(nonatomic, readonly) JukuSheet *sheet;
-@property(nonatomic, readonly) NSInteger number;     // in the order printed, from 1
+// Its place in the order printed, from 1, counted again when pages are removed.
+@property(nonatomic) NSInteger number;
 - (instancetype)initWithSheet:(JukuSheet *)sheet number:(NSInteger)number;
 // The sheet at `dpi`, as an image the size of the paper in points.
 - (NSImage *)imageAtDpi:(uint32_t)dpi;
@@ -258,9 +259,9 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 
 @end
 
-// The column on the right: the printer at the top, then the pages printed,
-// newest first, as small pictures. A click on the printer shows it printing;
-// a click on a page shows the page instead.
+// The pages printed, as small pictures in a column that scrolls, under the
+// printer's tile (PrinterTileView). A click on a page shows it in the
+// printer's place.
 @interface PageStackView: NSView
 @property(nonatomic, copy) NSArray<PrintedPage *> *pages;
 @property(nonatomic, copy) NSSet<PrintedPage *> *selection;
@@ -269,6 +270,8 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 @property(nonatomic, copy) void (^selectionChanged)(void);
 @property(nonatomic, copy) void (^show)(PrintedPage *page);
 @property(nonatomic, copy) NSMenu * (^contextMenu)(void);
+// Scrolls the column so that a page, with its number, is in view.
+- (void)scrollToPage:(PrintedPage *)page;
 @end
 
 @implementation PageStackView {
@@ -288,10 +291,10 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     return round(kThumbHeight * 210 / 297);
 }
 
-// Where the pages start, under the printer.
+// Where the pages start, with room above for the first one's selection.
 - (CGFloat)pagesTop
 {
-    return kThumbGap + kPrinterHeight + kLabel + kThumbGap;
+    return 8;
 }
 
 - (void)setPages:(NSArray<PrintedPage *> *)pages
@@ -311,7 +314,7 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
 - (void)setSelection:(NSSet<PrintedPage *> *)selection
 {
     _selection = [selection copy] ?: [NSSet set];
-    _anchor = [_selection count] == 1 ? [_selection anyObject] : _anchor;
+    _anchor = [_selection count] == 1 ? [_selection anyObject] : [_selection count] == 0 ? nil : _anchor;
     [self setNeedsDisplay:YES];
 }
 
@@ -321,15 +324,21 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     [self setNeedsDisplay:YES];
 }
 
-- (NSRect)printerRect
-{
-    return NSMakeRect(round((NSWidth([self bounds]) - [self thumbWidth]) / 2), kThumbGap, [self thumbWidth], kPrinterHeight);
-}
-
 - (NSRect)rectForIndex:(NSInteger)i
 {
     return NSMakeRect(round((NSWidth([self bounds]) - [self thumbWidth]) / 2), [self pagesTop] + i * (kThumbHeight + kLabel + kThumbGap),
                       [self thumbWidth], kThumbHeight);
+}
+
+- (void)scrollToPage:(PrintedPage *)page
+{
+    NSUInteger i = [_pages indexOfObject:page];
+
+    if (i != NSNotFound) {
+        NSRect rect = NSInsetRect([self rectForIndex:(NSInteger)i], 0, -4);
+        rect.size.height += kLabel;
+        [self scrollRectToVisible:rect];
+    }
 }
 
 - (NSInteger)indexAt:(NSPoint)point
@@ -341,11 +350,6 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     }
 
     return -1;
-}
-
-- (BOOL)printerAt:(NSPoint)point
-{
-    return NSPointInRect(point, NSInsetRect([self printerRect], -4, -4));
 }
 
 static void drawPageLabel(NSString *text, NSRect under)
@@ -366,27 +370,6 @@ static void drawPageSelected(NSRect rect)
 
 - (void)drawRect:(NSRect)dirtyRect
 {
-    // The printer: its symbol on a tile.
-    NSRect printer = [self printerRect];
-
-    if (!_shown) {
-        drawPageSelected(printer);
-    }
-
-    [[NSColor colorWithWhite:0.5 alpha:0.2] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:printer xRadius:4 yRadius:4] fill];
-    NSImageSymbolConfiguration *config = [[NSImageSymbolConfiguration configurationWithPointSize:28 weight:NSFontWeightRegular]
-        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:[NSColor labelColor]]];
-    NSImage *symbol = [[NSImage imageWithSystemSymbolName:@"printer" accessibilityDescription:localized(@"Printer")] imageWithSymbolConfiguration:config];
-    NSSize size = [symbol size];
-    [symbol drawInRect:NSMakeRect(round(NSMidX(printer) - size.width / 2), round(NSMidY(printer) - size.height / 2), size.width, size.height)
-              fromRect:NSZeroRect
-             operation:NSCompositingOperationSourceOver
-              fraction:1
-        respectFlipped:YES
-                 hints:nil];
-    drawPageLabel(localized(@"Printer"), printer);
-
     if ([_pages count] == 0) {
         NSMutableParagraphStyle *centered = [[NSMutableParagraphStyle alloc] init];
         [centered setAlignment:NSTextAlignmentCenter];
@@ -452,22 +435,12 @@ static void drawPageSelected(NSRect rect)
     }
 }
 
-// A click on the printer shows it, with no page selected. On a page, as in
-// Finder: a click selects that page alone, Command-click adds a page or
+// On a page, as in Finder: a click selects that page alone, Command-click adds a page or
 // takes it away, and Shift-click selects the pages from the one last
 // clicked to this one; the page clicked is shown.
 - (void)mouseDown:(NSEvent *)event
 {
-    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-
-    if ([self printerAt:point]) {
-        _anchor = nil;
-        [self select:[NSSet set]];
-        [self showPage:nil];
-        return;
-    }
-
-    NSInteger i = [self indexAt:point];
+    NSInteger i = [self indexAt:[self convertPoint:[event locationInWindow] fromView:nil]];
 
     if (i < 0) {
         return;
@@ -532,6 +505,74 @@ static void drawPageSelected(NSRect rect)
     }
 
     return _contextMenu ? _contextMenu() : nil;
+}
+
+@end
+
+// The printer's tile at the top of the column, which stays in place as the
+// pages scroll: the printer's symbol, on the selection color while the
+// printer is shown. A click on it shows the printer.
+@interface PrinterTileView: NSView
+@property(nonatomic) BOOL selected;
+@property(nonatomic, copy) void (^clicked)(void);
++ (CGFloat)height;
+@end
+
+@implementation PrinterTileView
+
+// Its height: the tile with a gap above it and its label under it.
++ (CGFloat)height
+{
+    return kThumbGap + kPrinterHeight + kLabel;
+}
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (void)setSelected:(BOOL)selected
+{
+    _selected = selected;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSRect)tileRect
+{
+    CGFloat width = round(kThumbHeight * 210 / 297);
+    return NSMakeRect(round((NSWidth([self bounds]) - width) / 2), kThumbGap, width, kPrinterHeight);
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    NSRect printer = [self tileRect];
+
+    if (_selected) {
+        drawPageSelected(printer);
+    }
+
+    [[NSColor colorWithWhite:0.5 alpha:0.2] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:printer xRadius:4 yRadius:4] fill];
+    NSImageSymbolConfiguration *config = [[NSImageSymbolConfiguration configurationWithPointSize:28 weight:NSFontWeightRegular]
+        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:[NSColor labelColor]]];
+    NSImage *symbol = [[NSImage imageWithSystemSymbolName:@"printer" accessibilityDescription:localized(@"Printer")] imageWithSymbolConfiguration:config];
+    NSSize size = [symbol size];
+    [symbol drawInRect:NSMakeRect(round(NSMidX(printer) - size.width / 2), round(NSMidY(printer) - size.height / 2), size.width, size.height)
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:YES
+                 hints:nil];
+    drawPageLabel(localized(@"Printer"), printer);
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+
+    if (NSPointInRect(point, NSInsetRect([self tileRect], -4, -4)) && _clicked) {
+        _clicked();
+    }
 }
 
 @end
@@ -899,11 +940,12 @@ static const CGFloat kSidebarWidth = 210;
     JukuMachine *_machine;
     NSPanel *_window;
     PaperView *_paper;
+    PrinterTileView *_tile;
     PageStackView *_stack;
+    NSPopUpButton *_order;
     NSButton *_export;
     NSButton *_remove;
     NSMutableArray<PrintedPage *> *_pages;      // in the order printed
-    NSInteger _printed;                         // pages numbered so far
     PageViewer *_viewer;
     PrintedPage *_shown;                        // the page shown, or nil for the printer
     NSTimer *_timer;
@@ -968,13 +1010,14 @@ static const CGFloat kSidebarWidth = 210;
     BOOL added = NO;
 
     for (JukuSheet *sheet; (sheet = juku_printer_take(_machine));) {
-        [_pages addObject:[[PrintedPage alloc] initWithSheet:sheet number:++_printed]];
+        [_pages addObject:[[PrintedPage alloc] initWithSheet:sheet number:(NSInteger)[_pages count] + 1]];
         added = YES;
     }
 
     if (added && _stack) {
         [self showPages];
         [self updateButtons];
+        [_stack scrollToPage:[_pages lastObject]];
     }
 }
 
@@ -995,8 +1038,37 @@ static NSButton *button(NSString *title, id target, SEL action)
     _paper = [[PaperView alloc] initWithMachine:_machine];
     [_paper setTranslatesAutoresizingMaskIntoConstraints:NO];
 
-    _stack = [[PageStackView alloc] initWithFrame:NSZeroRect];
     __weak PrinterWindow *weakSelf = self;
+    _tile = [[PrinterTileView alloc] initWithFrame:NSZeroRect];
+    [_tile setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [_tile setSelected:YES];
+    [_tile setClicked:^{
+        [weakSelf selectAndShow:nil];
+    }];
+
+    // Over the pages, their order: the first printed at the top, or the
+    // last.
+    NSTextField *pagesLabel = [NSTextField labelWithString:localized(@"Pages")];
+    [pagesLabel setFont:[NSFont boldSystemFontOfSize:[NSFont smallSystemFontSize]]];
+    [pagesLabel setTextColor:[NSColor secondaryLabelColor]];
+    _order = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [_order addItemsWithTitles:@[localized(@"Oldest First"), localized(@"Newest First")]];
+    [_order setControlSize:NSControlSizeSmall];
+    [_order setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
+    [_order setBordered:NO];
+    [_order selectItemAtIndex:settingBool(kSettingPrinterNewestFirst) ? 1 : 0];
+    [_order setTarget:self];
+    [_order setAction:@selector(orderChanged:)];
+    NSStackView *orderRow = [NSStackView stackViewWithViews:@[pagesLabel, _order]];
+    [orderRow setDistribution:NSStackViewDistributionEqualCentering];
+    [orderRow setEdgeInsets:NSEdgeInsetsMake(0, 14, 0, 8)];
+    [orderRow setTranslatesAutoresizingMaskIntoConstraints:NO];
+    // A line under it, over the pages as they scroll.
+    NSBox *pagesLine = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 1)];
+    [pagesLine setBoxType:NSBoxSeparator];
+    [pagesLine setTranslatesAutoresizingMaskIntoConstraints:NO];
+
+    _stack = [[PageStackView alloc] initWithFrame:NSZeroRect];
     [_stack setSelectionChanged:^{
         [weakSelf updateButtons];
     }];
@@ -1065,6 +1137,9 @@ static NSButton *button(NSString *title, id target, SEL action)
     [content addSubview:_paper];
     [content addSubview:pageView];
     [content addSubview:separator];
+    [content addSubview:_tile];
+    [content addSubview:orderRow];
+    [content addSubview:pagesLine];
     [content addSubview:scroll];
     [content addSubview:buttons];
     [NSLayoutConstraint activateConstraints:@[
@@ -1079,9 +1154,19 @@ static NSButton *button(NSString *title, id target, SEL action)
         [[separator topAnchor] constraintEqualToAnchor:[content topAnchor]],
         [[separator bottomAnchor] constraintEqualToAnchor:[content bottomAnchor]],
         [[separator widthAnchor] constraintEqualToConstant:1],
+        [[_tile leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
+        [[_tile trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
+        [[_tile topAnchor] constraintEqualToAnchor:[content topAnchor]],
+        [[_tile heightAnchor] constraintEqualToConstant:[PrinterTileView height]],
+        [[orderRow leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
+        [[orderRow trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
+        [[orderRow topAnchor] constraintEqualToAnchor:[_tile bottomAnchor] constant:8],
         [[scroll leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
         [[scroll trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
-        [[scroll topAnchor] constraintEqualToAnchor:[content topAnchor]],
+        [[pagesLine leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor] constant:12],
+        [[pagesLine trailingAnchor] constraintEqualToAnchor:[content trailingAnchor] constant:-12],
+        [[pagesLine topAnchor] constraintEqualToAnchor:[orderRow bottomAnchor] constant:4],
+        [[scroll topAnchor] constraintEqualToAnchor:[pagesLine bottomAnchor]],
         [[scroll widthAnchor] constraintEqualToConstant:sidebar],
         [[buttons topAnchor] constraintEqualToAnchor:[scroll bottomAnchor]],
         [[buttons leadingAnchor] constraintEqualToAnchor:[scroll leadingAnchor]],
@@ -1098,11 +1183,25 @@ static NSButton *button(NSString *title, id target, SEL action)
     [self showPages];
 }
 
-// Newest first.
+// In the order printed, or the newest first.
 - (void)showPages
 {
-    [_stack setPages:[[_pages reverseObjectEnumerator] allObjects]];
+    [_stack setPages:settingBool(kSettingPrinterNewestFirst) ? [[_pages reverseObjectEnumerator] allObjects] : _pages];
     [_viewer pagesChanged];
+}
+
+// The other order: the column keeps the page shown in view, or goes back to
+// its top.
+- (void)orderChanged:(NSPopUpButton *)sender
+{
+    setSetting(kSettingPrinterNewestFirst, @([sender indexOfSelectedItem] == 1));
+    [self showPages];
+
+    if (_shown) {
+        [_stack scrollToPage:_shown];
+    } else {
+        [_stack scrollPoint:NSZeroPoint];
+    }
 }
 
 // Shows a page in the printer's place, or with nil the printer. Showing the
@@ -1112,6 +1211,7 @@ static NSButton *button(NSString *title, id target, SEL action)
 {
     _shown = page;
     [_stack setShown:page];
+    [_tile setSelected:page == nil];
     [_paper setHidden:page != nil];
     [[_viewer view] setHidden:page == nil];
 
@@ -1200,6 +1300,9 @@ static NSButton *button(NSString *title, id target, SEL action)
     }
 
     [_pages removeObjectsInArray:selected];
+    [_pages enumerateObjectsUsingBlock:^(PrintedPage *page, NSUInteger i, BOOL *stop) {
+        [page setNumber:(NSInteger)i + 1];
+    }];
     [self showPages];
     [self selectAndShow:shown];
 }

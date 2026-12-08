@@ -207,6 +207,9 @@
 "Page %ld of %ld" = "Page %ld of %ld";
 "Fit Page" = "Fit Page";
 "Fit Width" = "Fit Width";
+"Pages" = "Pages";
+"Oldest First" = "Oldest First";
+"Newest First" = "Newest First";
 
 /* Windows only (frontends/windows) */
 "Exit" = "Exit";

@@ -33,10 +33,10 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Bitmap, ID2D1DeviceContext, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
-use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL;
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, COLOR_HIGHLIGHT, EndPaint, GetMonitorInfoW, GetSysColor, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    BeginPaint, COLOR_HIGHLIGHT, ClientToScreen, EndPaint, GetMonitorInfoW, GetSysColor, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     PAINTSTRUCT, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -51,7 +51,7 @@ use crate::disks::Alert;
 use crate::emu_window;
 use crate::file_dialogs::{self, Filter};
 use crate::keyboard_picture::{Graphics, color, rect, replay};
-use crate::settings::SECTION_PRINTER_WINDOW;
+use crate::settings::{self, PRINTER_NEWEST_FIRST, SECTION_PRINTER_WINDOW};
 use crate::strings::localized;
 use crate::theme;
 use crate::tool_window;
@@ -69,8 +69,11 @@ const LABEL: f32 = 18.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
 const MIN_CLIENT: (f32, f32) = (300.0 + SIDEBAR + 1.0, 400.0);
-/// The printer at the top of the column, its picture's height.
+/// The printer at the top of the column, its picture's height, and the row
+/// under it with the pages' order.
 const PRINTER_TILE: f32 = 64.0;
+const ORDER_ROW: f32 = 22.0;
+const ORDER_WIDTH: f32 = 120.0;
 /// The bar above a page shown, its buttons, and the grey round the page.
 const TOOLBAR: f32 = 44.0;
 const TOOL_HEIGHT: f32 = 28.0;
@@ -98,8 +101,10 @@ const CANNOT_EXPORT: &str = "The pages could not be saved as “%@”.";
 /// A printed sheet, which the app holds once the core has given it up.
 struct Page {
     sheet: Sheet,
-    /// In the order printed, from 1.
-    number: usize,
+    /// Which page it is, for the selection and the thumbnails: given in the
+    /// order printed, and kept when pages are removed. The number shown is
+    /// its place among the pages (`number`), counted again then.
+    id: usize,
     /// The sheet at THUMBNAIL_DPI: width, height and grey pixels.
     thumbnail: OnceCell<(u32, u32, Vec<u8>)>,
 }
@@ -114,10 +119,16 @@ fn page_title(number: usize) -> String {
     localized("Page %ld").replace("%ld", &number.to_string())
 }
 
+/// A page's number: its place among the pages, from 1.
+fn number(page: &Page) -> usize {
+    PRINTED.with_borrow(|p| p.pages.iter().position(|q| q.id == page.id)).map_or(0, |i| i + 1)
+}
+
 /// The pages taken from the core, in the order printed.
 struct Printed {
     pages: Vec<Rc<Page>>,
-    numbered: usize,
+    /// The last page's id.
+    last_id: usize,
     collected_at: f64,
 }
 
@@ -135,6 +146,8 @@ struct State {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Button {
+    /// The pages' order, over the column.
+    Order,
     Eject,
     Remove,
     Export,
@@ -172,15 +185,21 @@ struct PageView {
 /// What a click or the page menu asks for, done once the window's state is
 /// let go.
 enum Action {
+    Order,
     Eject,
     Remove,
     Export,
 }
 
-/// Where the window's parts are, in pixels of the client area.
+/// Where the window's parts are, in pixels of the client area: the
+/// printer, the line beside it, the top of the column, which stays in
+/// place (the printer's tile and the pages' order), the pages under it,
+/// which scroll, and the buttons under them.
 struct Layout {
     printer: D2D_RECT_F,
     separator: D2D_RECT_F,
+    header: D2D_RECT_F,
+    order: D2D_RECT_F,
     list: D2D_RECT_F,
     buttons: [(Button, D2D_RECT_F); 3],
 }
@@ -204,7 +223,7 @@ struct PrinterWindow {
     shown: (i32, i32),
     /// The printer's picture, drawn into again at each draw.
     picture: Vec<u8>,
-    /// The pages selected, by their numbers, and the one last clicked,
+    /// The pages selected, by their ids, and the one last clicked,
     /// where a Shift-click's range starts.
     selected: Vec<usize>,
     anchor: Option<usize>,
@@ -217,12 +236,12 @@ struct PrinterWindow {
     hover: Option<Button>,
     pressed: Option<Button>,
     tracking: bool,
-    /// The pages' pictures as bitmaps of the render target, by number.
+    /// The pages' pictures as bitmaps of the render target, by id.
     thumbnails: Vec<(usize, ID2D1Bitmap)>,
 }
 
 thread_local! {
-    static PRINTED: RefCell<Printed> = const { RefCell::new(Printed { pages: Vec::new(), numbered: 0, collected_at: f64::NEG_INFINITY }) };
+    static PRINTED: RefCell<Printed> = const { RefCell::new(Printed { pages: Vec::new(), last_id: 0, collected_at: f64::NEG_INFINITY }) };
     static WINDOW: RefCell<Option<PrinterWindow>> = const { RefCell::new(None) };
 }
 
@@ -286,22 +305,20 @@ pub fn follow(machine: &mut Machine) {
 /// replaces the printer.
 pub fn collect(machine: &mut Machine) {
     let sheets = machine.printer().take_printed();
-    let newest = PRINTED.with_borrow_mut(|p| {
+    let added = !sheets.is_empty();
+    PRINTED.with_borrow_mut(|p| {
         p.collected_at = emu_window::now();
 
-        let added = !sheets.is_empty();
-
         for sheet in sheets {
-            p.numbered += 1;
-            p.pages.push(Rc::new(Page { sheet, number: p.numbered, thumbnail: OnceCell::new() }));
+            p.last_id += 1;
+            p.pages.push(Rc::new(Page { sheet, id: p.last_id, thumbnail: OnceCell::new() }));
         }
-
-        added.then_some(p.numbered)
     });
 
-    if newest.is_some() {
+    // The column scrolls to the newest page, at its end or its top.
+    if added {
         with_window(|w| {
-            w.scroll = 0.0;
+            w.scroll = if settings::bool_setting(PRINTER_NEWEST_FIRST, false) { 0.0 } else { w.max_scroll() };
             w.invalidate();
         });
     }
@@ -542,8 +559,11 @@ impl PrinterWindow {
             (Button::Remove, rect(left, second, half, s(BUTTON_HEIGHT))),
             (Button::Export, rect(right - half, second, half, s(BUTTON_HEIGHT))),
         ];
-        let list = D2D_RECT_F { left: separator.right, top: 0.0, right: w, bottom: (first - s(BUTTON_GAP)).max(0.0) };
-        Layout { printer, separator, list, buttons }
+        let row = s(THUMB_GAP) + s(PRINTER_TILE) + s(LABEL) + s(8.0);
+        let header = D2D_RECT_F { left: separator.right, top: 0.0, right: w, bottom: row + s(ORDER_ROW) + s(4.0) + line };
+        let order = rect(w - s(8.0) - s(ORDER_WIDTH), row, s(ORDER_WIDTH), s(ORDER_ROW));
+        let list = D2D_RECT_F { top: header.bottom, bottom: (first - s(BUTTON_GAP)).max(header.bottom), ..header };
+        Layout { printer, separator, header, order, list, buttons }
     }
 
     /// Pixels to a drawing unit: the picture is as wide as its part of the
@@ -605,28 +625,36 @@ impl PrinterWindow {
 
     // ---- The pages --------------------------------------------------------------
 
-    /// The pages, newest first.
+    /// The pages as the column lists them: in the order printed, or the
+    /// newest first.
     fn pages(&self) -> Vec<Rc<Page>> {
-        PRINTED.with_borrow(|p| p.pages.iter().rev().cloned().collect())
+        let mut pages = PRINTED.with_borrow(|p| p.pages.clone());
+
+        if settings::bool_setting(PRINTER_NEWEST_FIRST, false) {
+            pages.reverse();
+        }
+
+        pages
     }
 
     /// The pages selected, in the order printed.
     fn selected_pages(&self) -> Vec<Rc<Page>> {
-        PRINTED.with_borrow(|p| p.pages.iter().filter(|page| self.selected.contains(&page.number)).cloned().collect())
+        PRINTED.with_borrow(|p| p.pages.iter().filter(|page| self.selected.contains(&page.id)).cloned().collect())
     }
 
     /// The printer's picture at the top of the column, in pixels.
     fn printer_rect(&self) -> D2D_RECT_F {
         let s = |dips: f32| self.s(dips);
-        let list = self.layout().list;
+        let header = self.layout().header;
         let width = (s(THUMB_HEIGHT) * 210.0 / 297.0).round();
-        let left = (list.left + (list.right - list.left - width) / 2.0).round();
-        rect(left, list.top + s(THUMB_GAP) - self.scroll, width, s(PRINTER_TILE))
+        let left = (header.left + (header.right - header.left - width) / 2.0).round();
+        rect(left, header.top + s(THUMB_GAP), width, s(PRINTER_TILE))
     }
 
-    /// Where the pages start, under the printer, from the column's top.
+    /// Where the pages start, from the top of their part of the column:
+    /// room for the first one's selection.
     fn pages_top(&self) -> f32 {
-        self.s(THUMB_GAP) + self.s(PRINTER_TILE) + self.s(LABEL) + self.s(THUMB_GAP)
+        self.s(8.0)
     }
 
     /// The picture of the `i`th page from the top, in pixels.
@@ -663,7 +691,7 @@ impl PrinterWindow {
         }
     }
 
-    /// The page whose picture is at a point, by its number.
+    /// The page whose picture is at a point, by its id.
     fn page_at(&self, x: f32, y: f32) -> Option<usize> {
         if !contains(&self.layout().list, x, y) {
             return None;
@@ -671,17 +699,17 @@ impl PrinterWindow {
 
         let grow = scale(4.0, self.window_dpi());
         let pages = self.pages();
-        (0..pages.len()).find(|&i| contains(&inset(self.page_rect(i), -grow), x, y)).map(|i| pages[i].number)
+        (0..pages.len()).find(|&i| contains(&inset(self.page_rect(i), -grow), x, y)).map(|i| pages[i].id)
     }
 
     fn printer_at(&self, x: f32, y: f32) -> bool {
-        contains(&self.layout().list, x, y) && contains(&inset(self.printer_rect(), -scale(4.0, self.window_dpi())), x, y)
+        contains(&self.layout().header, x, y) && contains(&inset(self.printer_rect(), -scale(4.0, self.window_dpi())), x, y)
     }
 
     fn enabled(&self, button: Button) -> bool {
         let (count, at) = self.place();
         match button {
-            Button::Eject => true,
+            Button::Order | Button::Eject => true,
             Button::Remove => !self.selected_pages().is_empty(),
             Button::Export => PRINTED.with_borrow(|p| !p.pages.is_empty()),
             Button::Previous => at.is_some_and(|i| i > 0),
@@ -692,7 +720,9 @@ impl PrinterWindow {
 
     /// The buttons under the column, and over a page shown, the bar's.
     fn buttons(&self) -> Vec<(Button, D2D_RECT_F)> {
-        let mut buttons = self.layout().buttons.to_vec();
+        let layout = self.layout();
+        let mut buttons = layout.buttons.to_vec();
+        buttons.push((Button::Order, layout.order));
 
         if self.viewing.is_some() {
             buttons.extend(self.tools());
@@ -705,9 +735,9 @@ impl PrinterWindow {
         self.buttons().iter().find(|(b, r)| contains(r, x, y) && self.enabled(*b)).map(|&(b, _)| b)
     }
 
-    fn select(&mut self, numbers: Vec<usize>) {
-        if numbers != self.selected {
-            self.selected = numbers;
+    fn select(&mut self, ids: Vec<usize>) {
+        if ids != self.selected {
+            self.selected = ids;
             self.invalidate();
         }
     }
@@ -723,45 +753,45 @@ impl PrinterWindow {
             return;
         }
 
-        let Some(number) = self.page_at(x, y) else {
+        let Some(id) = self.page_at(x, y) else {
             return;
         };
 
         if keys & MK_CONTROL != 0 {
             let mut selected = self.selected.clone();
-            self.anchor = Some(number);
+            self.anchor = Some(id);
 
-            if let Some(at) = selected.iter().position(|&n| n == number) {
+            if let Some(at) = selected.iter().position(|&n| n == id) {
                 selected.remove(at);
                 self.select(selected);
 
                 // The page shown taken away: another selected one, or the printer.
-                if self.viewing.as_ref().is_some_and(|v| v.page.number == number) {
-                    let other = self.pages().iter().map(|p| p.number).find(|n| self.selected.contains(n));
+                if self.viewing.as_ref().is_some_and(|v| v.page.id == id) {
+                    let other = self.pages().iter().map(|p| p.id).find(|n| self.selected.contains(n));
                     self.show(other);
                 }
             } else {
-                selected.push(number);
+                selected.push(id);
                 self.select(selected);
-                self.show(Some(number));
+                self.show(Some(id));
             }
         } else if let (true, Some(anchor)) = (keys & MK_SHIFT != 0, self.anchor)
-            && let Some(from) = self.pages().iter().position(|p| p.number == anchor)
+            && let Some(from) = self.pages().iter().position(|p| p.id == anchor)
         {
             let pages = self.pages();
-            let to = pages.iter().position(|p| p.number == number).unwrap_or(from);
-            self.select(pages[from.min(to)..=from.max(to)].iter().map(|p| p.number).collect());
-            self.show(Some(number));
+            let to = pages.iter().position(|p| p.id == id).unwrap_or(from);
+            self.select(pages[from.min(to)..=from.max(to)].iter().map(|p| p.id).collect());
+            self.show(Some(id));
         } else {
-            self.select_and_show(Some(number));
+            self.select_and_show(Some(id));
         }
     }
 
     /// Selects a page alone and shows it, or with None the printer.
-    fn select_and_show(&mut self, number: Option<usize>) {
-        self.anchor = number;
-        self.select(number.into_iter().collect());
-        self.show(number);
+    fn select_and_show(&mut self, id: Option<usize>) {
+        self.anchor = id;
+        self.select(id.into_iter().collect());
+        self.show(id);
     }
 
     // ---- A page shown -----------------------------------------------------------
@@ -769,17 +799,17 @@ impl PrinterWindow {
     /// Shows a page in the printer's place, or with None the printer. A
     /// page shown again keeps its zoom; another fits as the last did, from
     /// its top.
-    fn show(&mut self, number: Option<usize>) {
+    fn show(&mut self, id: Option<usize>) {
         self.pan = None;
         self.invalidate();
-        let page = number.and_then(|n| PRINTED.with_borrow(|p| p.pages.iter().find(|page| page.number == n).cloned()));
+        let page = id.and_then(|n| PRINTED.with_borrow(|p| p.pages.iter().find(|page| page.id == n).cloned()));
 
         let Some(page) = page else {
             self.viewing = None;
             return;
         };
 
-        if self.viewing.as_ref().is_some_and(|v| v.page.number == page.number) {
+        if self.viewing.as_ref().is_some_and(|v| v.page.id == page.id) {
             return;
         }
 
@@ -799,8 +829,8 @@ impl PrinterWindow {
     /// The pages in all, and where the one shown is among them in the
     /// order printed.
     fn place(&self) -> (usize, Option<usize>) {
-        let number = self.viewing.as_ref().map(|v| v.page.number);
-        PRINTED.with_borrow(|p| (p.pages.len(), number.and_then(|n| p.pages.iter().position(|page| page.number == n))))
+        let id = self.viewing.as_ref().map(|v| v.page.id);
+        PRINTED.with_borrow(|p| (p.pages.len(), id.and_then(|n| p.pages.iter().position(|page| page.id == n))))
     }
 
     /// Previous and Next: the page printed before or after the one shown,
@@ -810,8 +840,8 @@ impl PrinterWindow {
             return;
         };
 
-        if let Some(number) = PRINTED.with_borrow(|p| p.pages.get(at.checked_add_signed(by)?).map(|page| page.number)) {
-            self.select_and_show(Some(number));
+        if let Some(id) = PRINTED.with_borrow(|p| p.pages.get(at.checked_add_signed(by)?).map(|page| page.id)) {
+            self.select_and_show(Some(id));
         }
     }
 
@@ -937,6 +967,7 @@ impl PrinterWindow {
     /// window's state is let go.
     fn use_button(&mut self, button: Button) -> Option<Action> {
         match button {
+            Button::Order => return Some(Action::Order),
             Button::Eject => return Some(Action::Eject),
             Button::Remove => return Some(Action::Remove),
             Button::Export => return Some(Action::Export),
@@ -1025,13 +1056,13 @@ impl PrinterWindow {
     /// The pages' pictures as bitmaps of the target, made as they are
     /// first drawn, and let go with their pages.
     fn thumbnail(&mut self, target: &ID2D1RenderTarget, page: &Page) -> Option<ID2D1Bitmap> {
-        if let Some((_, bitmap)) = self.thumbnails.iter().find(|(n, _)| *n == page.number) {
+        if let Some((_, bitmap)) = self.thumbnails.iter().find(|(n, _)| *n == page.id) {
             return Some(bitmap.clone());
         }
 
         let (w, h, pixels) = page.thumbnail();
         let bitmap = grey_bitmap(target, *w, *h, pixels).ok()?;
-        self.thumbnails.push((page.number, bitmap.clone()));
+        self.thumbnails.push((page.id, bitmap.clone()));
         Some(bitmap)
     }
 
@@ -1043,10 +1074,10 @@ impl PrinterWindow {
         let text = theme::text_color();
         let gray = theme::gray_text_color();
         let pages = self.pages();
-        unsafe { target.PushAxisAlignedClip(&list, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-
         let accent = ui_color(windows::Win32::Foundation::COLORREF(unsafe { GetSysColor(COLOR_HIGHLIGHT) }), 1.0);
         self.draw_printer_tile(target, brush, accent)?;
+        self.draw_order(target, brush)?;
+        unsafe { target.PushAxisAlignedClip(&list, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
 
         if pages.is_empty() {
             let width = list.right - list.left - s(32.0);
@@ -1056,7 +1087,7 @@ impl PrinterWindow {
             set.draw(target, brush, list.left + s(16.0), ((top + list.bottom - set.height) / 2.0).round());
         }
 
-        self.thumbnails.retain(|(n, _)| pages.iter().any(|p| p.number == *n));
+        self.thumbnails.retain(|(n, _)| pages.iter().any(|p| p.id == *n));
 
         for (i, page) in pages.iter().enumerate() {
             let r = self.page_rect(i);
@@ -1066,7 +1097,7 @@ impl PrinterWindow {
             }
 
             unsafe {
-                if self.selected.contains(&page.number) {
+                if self.selected.contains(&page.id) {
                     brush.SetColor(&accent);
                     target.FillRoundedRectangle(&rounded(inset(r, -s(4.0)), s(4.0)), brush);
                 }
@@ -1087,7 +1118,7 @@ impl PrinterWindow {
                 draw_bitmap(target, &bitmap, r);
             }
 
-            let label = self.graphics.text(&page_title(page.number), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
+            let label = self.graphics.text(&page_title(i + 1), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
             unsafe { brush.SetColor(&ui_color(gray, 1.0)) };
             label.draw(target, brush, ((r.left + r.right - label.width) / 2.0).round(), r.bottom + s(4.0));
         }
@@ -1139,6 +1170,26 @@ impl PrinterWindow {
         unsafe { brush.SetColor(&ui_color(theme::gray_text_color(), 1.0)) };
         label.draw(target, brush, ((r.left + r.right - label.width) / 2.0).round(), r.bottom + s(4.0));
         Ok(())
+    }
+
+    /// Over the pages, "Pages" and the button that chooses their order,
+    /// with a line under them.
+    fn draw_order(&self, target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) -> windows::core::Result<()> {
+        let s = |dips: f32| self.s(dips);
+        let layout = self.layout();
+        let r = layout.order;
+        let label = self.graphics.text(localized("Pages"), s(11.0), DWRITE_FONT_WEIGHT_SEMI_BOLD, r.left - layout.header.left)?;
+        unsafe { brush.SetColor(&ui_color(theme::gray_text_color(), 1.0)) };
+        label.draw(target, brush, layout.header.left + s(14.0), ((r.top + r.bottom) / 2.0 + label.cap / 2.0 - label.baseline).round());
+        // A line under them, over the pages as they scroll.
+        let line = s(1.0).max(1.0);
+        let header = layout.header;
+        unsafe {
+            brush.SetColor(&ui_color(theme::separator_color(), 1.0));
+            target.FillRectangle(&D2D_RECT_F { left: header.left + s(12.0), top: header.bottom - line, right: header.right - s(12.0), bottom: header.bottom }, brush);
+        }
+        let order = if settings::bool_setting(PRINTER_NEWEST_FIRST, false) { "Newest First" } else { "Oldest First" };
+        self.draw_button(target, brush, Button::Order, r, &format!("{} ▾", localized(order)), 11.0, false)
     }
 
     /// A push button, drawn pressed while held, or while `on`.
@@ -1308,7 +1359,7 @@ impl PrinterWindow {
             let mut drawn = if self.viewing.is_some() { self.draw_page(target, &brush) } else { self.draw_printer(target, &brush, layout.printer) };
             // The column, and the line between it and the printer.
             brush.SetColor(&ui_color(theme::window_color(), 1.0));
-            target.FillRectangle(&D2D_RECT_F { left: layout.separator.left, bottom: layout.printer.bottom, ..layout.list }, &brush);
+            target.FillRectangle(&D2D_RECT_F { left: layout.separator.left, top: 0.0, bottom: layout.printer.bottom, ..layout.list }, &brush);
             brush.SetColor(&ui_color(theme::separator_color(), 1.0));
             target.FillRectangle(&layout.separator, &brush);
             drawn = drawn.and_then(|()| self.draw_pages(target, &brush, layout.list));
@@ -1362,7 +1413,7 @@ impl PrinterWindow {
             self.hover = Some(button);
             let _ = unsafe { SetCapture(self.hwnd) };
             self.invalidate();
-        } else if contains(&self.layout().list, x, y) {
+        } else if contains(&self.layout().list, x, y) || contains(&self.layout().header, x, y) {
             self.click_page(x, y, keys);
         } else if let Some(v) = &self.viewing
             && contains(&self.page_area(), x, y)
@@ -1405,9 +1456,9 @@ impl PrinterWindow {
         if self.button_at(x, y) == Some(pressed) { self.use_button(pressed) } else { None }
     }
 
-    /// Takes the selected pages out. When the page shown goes, the one
-    /// printed after it, or the last, takes its place, or with none left
-    /// the printer.
+    /// Takes the selected pages out, the others numbered again in order.
+    /// When the page shown goes, the one printed after it, or the last,
+    /// takes its place, or with none left the printer.
     fn remove_selected(&mut self) {
         let selected = std::mem::take(&mut self.selected);
 
@@ -1415,18 +1466,44 @@ impl PrinterWindow {
             return;
         }
 
-        let shown = self.viewing.as_ref().map(|v| v.page.number);
+        let shown = self.viewing.as_ref().map(|v| v.page.id);
         let next = match shown {
             Some(n) if selected.contains(&n) => PRINTED.with_borrow(|p| {
-                let left: Vec<usize> = p.pages.iter().map(|page| page.number).filter(|m| !selected.contains(m)).collect();
+                let left: Vec<usize> = p.pages.iter().map(|page| page.id).filter(|m| !selected.contains(m)).collect();
                 left.iter().copied().find(|&m| m > n).or(left.last().copied())
             }),
             other => other,
         };
 
-        PRINTED.with_borrow_mut(|p| p.pages.retain(|page| !selected.contains(&page.number)));
+        PRINTED.with_borrow_mut(|p| p.pages.retain(|page| !selected.contains(&page.id)));
         self.scroll = self.scroll.min(self.max_scroll());
         self.select_and_show(next);
+    }
+
+    /// After the other order is chosen: the column keeps the page shown in
+    /// view, or goes back to its top.
+    fn order_changed(&mut self) {
+        let shown = self.viewing.as_ref().map(|v| v.page.id);
+        let at = shown.and_then(|id| self.pages().iter().position(|p| p.id == id));
+        self.scroll = match at {
+            Some(i) => {
+                let list = self.layout().list;
+                let r = self.page_rect(i);
+                let s = |dips: f32| self.s(dips);
+                let (top, bottom) = (r.top - s(4.0), r.bottom + s(LABEL));
+
+                if top < list.top {
+                    self.scroll - (list.top - top)
+                } else if bottom > list.bottom {
+                    self.scroll + (bottom - list.bottom)
+                } else {
+                    self.scroll
+                }
+            }
+            None => 0.0,
+        }
+        .clamp(0.0, self.max_scroll());
+        self.invalidate();
     }
 }
 
@@ -1444,7 +1521,39 @@ fn act(hwnd: HWND, action: Action) {
         Action::Remove => {
             with_window(PrinterWindow::remove_selected);
         }
+        Action::Order => {
+            if let Some(newest_first) = order_menu(hwnd) {
+                settings::set_bool_setting(PRINTER_NEWEST_FIRST, newest_first);
+                with_window(PrinterWindow::order_changed);
+            }
+        }
         Action::Export => export(hwnd),
+    }
+}
+
+/// The pages' order, under its button: Oldest First or Newest First, the
+/// one chosen checked; Some(true) for the newest first.
+fn order_menu(hwnd: HWND) -> Option<bool> {
+    const OLDEST: usize = 1;
+    const NEWEST: usize = 2;
+    let (order, dpi) = with_window(|w| (w.layout().order, w.window_dpi()))?;
+    let newest_first = settings::bool_setting(PRINTER_NEWEST_FIRST, false);
+    let mut at = POINT { x: order.left as i32, y: (order.bottom + scale(2.0, dpi)) as i32 };
+
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut at);
+        let menu = CreatePopupMenu().ok()?;
+        let flags = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, flags(!newest_first), OLDEST, &HSTRING::from(localized("Oldest First")));
+        let _ = AppendMenuW(menu, flags(newest_first), NEWEST, &HSTRING::from(localized("Newest First")));
+        let chosen = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_LEFTBUTTON).0, at.x, at.y, hwnd, None).0 as usize;
+        let _ = DestroyMenu(menu);
+
+        match chosen {
+            OLDEST => Some(false),
+            NEWEST => Some(true),
+            _ => None,
+        }
     }
 }
 
@@ -1487,7 +1596,7 @@ fn export(hwnd: HWND) {
         return;
     }
 
-    let name = if pages.len() == 1 { page_title(pages[0].number) } else { localized("Printout").to_string() };
+    let name = if pages.len() == 1 { page_title(number(&pages[0])) } else { localized("Printout").to_string() };
     let Some((path, format)) = file_dialogs::save_file_as(hwnd, "Export…", &[PDF, PNG], &["pdf", "png"], &name) else {
         return;
     };
@@ -1507,7 +1616,7 @@ fn write_png(pages: &[Rc<Page>], path: &Path) -> bool {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
 
     pages.iter().all(|page| {
-        let file: PathBuf = if pages.len() > 1 { path.with_file_name(format!("{stem}-{}.png", page.number)) } else { path.to_path_buf() };
+        let file: PathBuf = if pages.len() > 1 { path.with_file_name(format!("{stem}-{}.png", number(page))) } else { path.to_path_buf() };
         std::fs::write(&file, export::png(&page.sheet, EXPORT_DPI)).is_ok()
     })
 }
@@ -1596,10 +1705,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_RBUTTONUP => {
             let (x, y) = mouse_position(lparam);
             let on_page = with_window(|w| {
-                let number = w.page_at(x, y)?;
+                let id = w.page_at(x, y)?;
 
-                if !w.selected.contains(&number) {
-                    w.select_and_show(Some(number));
+                if !w.selected.contains(&id) {
+                    w.select_and_show(Some(id));
                 }
 
                 Some(())

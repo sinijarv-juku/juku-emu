@@ -207,6 +207,9 @@
 "Page %ld of %ld" = "Leht %ld/%ld";
 "Fit Page" = "Terve leht";
 "Fit Width" = "Lehe laius";
+"Pages" = "Lehed";
+"Oldest First" = "Vanimad eespool";
+"Newest First" = "Uusimad eespool";
 
 /* Windows only (frontends/windows) */
 "Exit" = "Välju";

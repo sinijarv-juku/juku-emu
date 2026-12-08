@@ -44,8 +44,7 @@ const GUIDE_INSET: f32 = 15.0;
 
 // The colors, after the FX-800's. They are the printer's, so they stay the
 // same in light and dark mode.
-const WALL_LIT: u32 = 0x45464AFF;
-const WALL_DARK: u32 = 0x222325FF;
+const WALL: u32 = 0x323337FF;
 const CASE_TOP: u32 = 0xF4EFE2FF;
 const CASE: u32 = 0xE5DECAFF;
 const CASE_LOW: u32 = 0xCFC6ACFF;
@@ -77,10 +76,12 @@ const HIGHLIGHT: u32 = 0xFFFFFFB0;
 const FIN_DEEP: u32 = 0x2F3236FF;
 const FIN: u32 = 0x5A5E63FF;
 const FIN_EDGE: u32 = 0xE6E8EAFF;
-const KNOB_LIGHT: u32 = 0x8E8178FF;
-const KNOB: u32 = 0x6E625AFF;
-const KNOB_DARK: u32 = 0x3C342FFF;
-const KNOB_RIB: u32 = 0x2E2824B0;
+// The knob is the case's plastic: its lit top, its face, and its back's
+// shaded lower edge for the knob's ends; the ribs are the seam's line.
+const KNOB_LIGHT: u32 = CASE_TOP;
+const KNOB: u32 = CASE;
+const KNOB_DARK: u32 = CASE_BACK_LOW;
+const KNOB_RIB: u32 = 0xA99F83B0;
 const COLLAR: u32 = 0x2A2522FF;
 const SHADOW: u32 = 0x00000048;
 const CLEAR: u32 = 0x00000000;
@@ -150,12 +151,12 @@ fn back_top(s: &Scene) -> f32 {
     front_top(s) - PLATEN_HEIGHT - BACK_RISE
 }
 
-/// The wall, lit from in front of the printer, the paper separator, and
+/// The wall, a plain dark gray, the paper separator, and
 /// the case behind the front: its back, with the platen in a well.
 fn behind(p: &mut Picture, s: &Scene) {
     let top = front_top(s);
     rect(p, -1.0, -1.0, WIDTH + 2.0, s.height + 2.0);
-    p.radial((WIDTH / 2.0, top - 30.0), WIDTH.max(s.height), &[(0.0, WALL_LIT), (1.0, WALL_DARK)]);
+    p.fill(WALL);
 
     // The paper separator, a short ribbed panel standing up out of the
     // case's back, behind the sheet, lit from above and in shadow at its

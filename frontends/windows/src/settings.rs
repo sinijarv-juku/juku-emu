@@ -66,6 +66,7 @@ pub const DEBUGGER_PORT: &str = "DebuggerPort"; // its TCP port on 127.0.0.1; no
 pub const LANGUAGE: &str = "Language"; // "en" or "et"; absent = the system's (§11.4)
 pub const APPEARANCE: &str = "Appearance"; // "light" or "dark"; absent = Windows' setting (§11.5)
 pub const KEYBOARD_TAGS: &str = "KeyboardTags"; // PC key tags in the Keyboard window: 0 where different, 1 all, 2 off
+pub const PRINTER_NEWEST_FIRST: &str = "PrinterNewestFirst"; // the Printer window lists the pages newest first
 
 pub const DEFAULT_MOUSE_SENSITIVITY: f64 = 0.5;
 pub const DEFAULT_DEBUGGER_PORT: u16 = 5104;
