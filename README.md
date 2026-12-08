@@ -77,9 +77,8 @@ drag the image onto the window), then type `T` (boot), `D` (from disk) and
 **Disks.** A disk you put in is read into memory, and what programs write
 goes there, not to its file. Disks → Save Disk… writes it to a file; Juku
 asks before a changed disk would be lost. New Disk gives a formatted, empty
-one. Write Protect keeps programs from writing to a disk. Swap Disks puts
-the disk in A: in B: and the one in B: in A:, with their changes. Holding
-Option (Mac) or Alt (Windows) as you drop an image puts it in B:.
+one. Write Protect keeps programs from writing to a disk. Holding Option
+(Mac) or Alt (Windows) as you drop an image puts it in B:.
 
 **Keyboard.** Keys go to the Juku by position, so the Juku's layout is on
 your keyboard's keys: Ü, Õ, Ö and Ä are where `[`, `]`, `;` and `'` are
@@ -108,7 +107,6 @@ Capture Mouse in the Input menu does it any time, and lets it go again.
 | Power cycle | ⇧⌘R | Alt+Shift+R |
 | Insert a disk in A: / B: | ⌘1 / ⌘2 | Alt+1 / Alt+2 |
 | Eject A: / B: | ⇧⌘1 / ⇧⌘2 | Alt+Shift+1 / Alt+Shift+2 |
-| Recent images for A: / B: | ⌥⌘1 / ⌥⌘2 | Alt, D, A, R / Alt, D, B, R |
 | Quick save / quick load | ⌘S / ⌘L | Alt+S / Alt+L |
 | Save snapshot / open snapshot | ⇧⌘S / ⌘O | Alt+Shift+S / Alt+O |
 | Pause | ⌘P | Alt+P |
@@ -123,13 +121,9 @@ Capture Mouse in the Input menu does it any time, and lets it go again.
 
 **CRT profiles** save the picture's settings, all but CRT Effects, under
 a name: View → CRT Profile chooses one, and Save Profile As… makes one of
-your own. A profile sets the Zoom too only if Restore Zoom with Profile,
-under Zoom in Settings, was on when it was saved. Four come with the
-app and cannot be changed: Default, which sets the picture back to its
-defaults; Classroom and Night, Default's picture in the computer class
-and at home at night, with the brightness and contrast set for those
-rooms; and Raster, the glass alone, for using the Juku, which restores
-the Zoom. Your own are `.jukucrt` files in Application
+your own. Default and Raster (the glass alone, for using the Juku) come
+with the app and cannot be changed; choosing Default sets the picture
+back to its defaults. Your own are `.jukucrt` files in Application
 Support/Juku/CRT Profiles on the Mac and
 `%LOCALAPPDATA%\Juku\CRT Profiles` on Windows, which Show Profiles in
 Finder (in Explorer) opens: rename, delete or share them there, as a

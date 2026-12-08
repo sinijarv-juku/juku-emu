@@ -272,12 +272,17 @@ compatibility with earlier ones. Releases are tagged `vX.Y.Z`; the spec's
 
 ## Releasing
 
-1. Commit the version without `-dev`, `build: bump the version to X.Y.Z`,
+The README describes the latest release, so new features go into it here,
+not when they are made.
+
+1. Bring `README.md` up to date with what users see changed since the
+   previous release (`git log vX.Y.Z..`), and commit it.
+2. Commit the version without `-dev`, `build: bump the version to X.Y.Z`,
    tag it `vX.Y.Z` and push both. The tag runs
    `.github/workflows/release.yml`, which builds the Windows zip and
    installer and makes a draft release with them, its notes with a TODO
    in place of the changes since the previous release.
-2. On the Mac, build, sign and notarize the two disk images, Apple
+3. On the Mac, build, sign and notarize the two disk images, Apple
    silicon's and Intel's, and add them to the draft:
 
    ```sh
@@ -286,7 +291,7 @@ compatibility with earlier ones. Releases are tagged `vX.Y.Z`; the spec's
    gh release upload vX.Y.Z target/Juku-X.Y.Z-macos-arm64.dmg target/Juku-X.Y.Z-macos-x64.dmg
    ```
 
-3. Write the changes in the draft in place of its TODO, look it over and
+4. Write the changes in the draft in place of its TODO, look it over and
    publish it on GitHub (or `gh release edit vX.Y.Z --notes-file notes.md
    --draft=false`).
-4. Commit the next version, `build: start version X.Y+1.0-dev`.
+5. Commit the next version, `build: start version X.Y+1.0-dev`.
