@@ -301,7 +301,7 @@ pub fn debugger_port() -> Option<u16> {
 pub fn apply_sounds(m: &mut juku::Machine) {
     m.set_drive_sounds(bool_setting(DRIVE_SOUNDS, true));
     m.set_drive_sounds_volume(f32_setting(DRIVE_SOUNDS_VOLUME, 1.0));
-    m.set_drive_sounds_spread(f32_setting(DRIVE_SOUNDS_SPREAD, juku::drive_sound::SPREAD));
+    m.set_drive_sounds_spread(f32_setting(DRIVE_SOUNDS_SPREAD, juku::floppy::sound::SPREAD));
     m.set_drive_idle_mute(bool_setting(DRIVE_IDLE_MUTE, false));
     m.set_printer_sounds(bool_setting(PRINTER_SOUNDS, true));
     m.set_printer_sounds_volume(f32_setting(PRINTER_SOUNDS_VOLUME, 1.0));

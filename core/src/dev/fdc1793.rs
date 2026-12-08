@@ -8,7 +8,7 @@
 //! The track layout is that of real disks, as the Juku's formatters write it
 //! (MD §10.3): MFM, 6250 bytes per revolution, the sectors in the order 1–10.
 
-use crate::drive_sound::DriveEvent;
+use crate::floppy::sound::DriveEvent;
 use crate::floppy::{CYLINDERS, Disk, Drive, INDEX_CYCLES, REV_CYCLES, SECTOR_SIZE, SECTORS};
 use crate::machine::CPU_HZ;
 use crate::snapshot::{Reader, Writer};

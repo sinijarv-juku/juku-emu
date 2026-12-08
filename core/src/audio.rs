@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::drive_sound::{DriveEvent, DriveSounds};
+use crate::floppy::sound::{DriveEvent, DriveSounds};
 use crate::machine::{CPU_HZ, MAX_FDC_STALL};
 use crate::printer::sound::{Event as PrinterEvent, PrinterSounds};
 

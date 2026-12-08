@@ -3,6 +3,10 @@
 //! Images use MAME's `.juk` layout (MAME `juku_dsk.cpp`): raw 512-byte
 //! sectors, 10 per track with IDs 1–10, 80 cylinders, one or two heads,
 //! track-major with the heads interleaved. There is no header.
+//!
+//! [`sound`] makes the drives' sounds.
+
+pub mod sound;
 
 use crate::machine::CPU_HZ;
 use crate::snapshot::{Reader, Writer};

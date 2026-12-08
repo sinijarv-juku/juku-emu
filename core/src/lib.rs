@@ -13,7 +13,6 @@ pub mod crt;
 pub mod debug;
 pub mod deflate;
 pub mod dev;
-pub mod drive_sound;
 pub mod expansion;
 pub mod ffi;
 pub mod floppy;

@@ -245,7 +245,7 @@ fn default_value(key: &str) -> f64 {
         CRT_BRIGHTNESS | CRT_CONTRAST | CRT_H_POSITION | CRT_V_POSITION | CRT_H_SIZE | CRT_V_SIZE | CRT_H_LINEARITY | CRT_V_LINEARITY
         | CRT_PINCUSHION | CRT_SCANLINES | CRT_GLOW | CRT_ROOM => profiles::number(&d, key),
         DRIVE_SOUNDS_VOLUME | PRINTER_SOUNDS_VOLUME => 1.0,
-        DRIVE_SOUNDS_SPREAD => juku::drive_sound::SPREAD as f64,
+        DRIVE_SOUNDS_SPREAD => juku::floppy::sound::SPREAD as f64,
         _ => DEFAULT_MOUSE_SENSITIVITY,
     }
 }

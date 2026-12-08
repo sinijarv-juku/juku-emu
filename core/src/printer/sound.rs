@@ -21,7 +21,7 @@
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
-use crate::drive_sound::{Band, level};
+use crate::floppy::sound::{Band, level};
 
 /// What the mechanism does, for its sound, at machine cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
