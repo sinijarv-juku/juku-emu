@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "comment": "RomBios 3.43 entry points and system variables, from docs/Juku_machine_description.md §14.2 and §14.3. The debugger loads them when the ROM's entries are where these say (spec §12.6).",
   "labels": [
     ["nowaty",54408],

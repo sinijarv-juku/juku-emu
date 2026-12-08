@@ -499,6 +499,72 @@ fn bounce_by_source() {
     assert_eq!(r.top().2, after_call);
 }
 
+/// Two overlays at 8000h, each copied there and called in turn: alike but
+/// for an operand. A breakpoint on a line of each stops in that one only,
+/// where it is in memory (spec §12.6).
+const OVERLAYS: &str = "        org 100h
+main:   lxi h, load(a)
+        lxi b, size(a)
+        call copy
+        call a.go
+        lxi h, load(b)
+        lxi b, size(b)
+        call copy
+        call b.go
+        ret
+
+; Copies BC bytes from HL to 8000h.
+copy:   lxi d, 8000h
+@:      mov a, m
+        stax d
+        inx h
+        inx d
+        dcx b
+        mov a, b
+        ora c
+        jnz @-
+        ret
+
+        seg a, at 8000h
+.go:    mvi a, 1
+        ret
+
+        seg b, at 8000h
+.go:    mvi a, 2
+        ret
+";
+
+#[test]
+fn overlays_by_source() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (asm, image, dbg) = (dir.join("overlays.asm"), dir.join("overlays.bin"), dir.join("overlays.dbg"));
+    std::fs::write(&asm, OVERLAYS).unwrap();
+    let program = juku_asm::assemble(&asm).unwrap();
+    std::fs::write(&image, &program.image).unwrap();
+    std::fs::write(&dbg, program.debug_info(&dbg, &image)).unwrap();
+    let line = |text: &str| OVERLAYS.lines().position(|l| l.starts_with(text)).unwrap() as i64 + 1;
+    let (a, b) = (line(".go:    mvi a, 1"), line(".go:    mvi a, 2"));
+
+    let args = obj([("program", image.to_str().unwrap().into()), ("stopOnEntry", true.into())]);
+    let mut r = Rig::connect(machine(None), "launch", args);
+    assert_eq!(r.event("stopped")["reason"].as_str(), Some("entry"));
+    let lines = vec![obj([("line", a.into())]), obj([("line", b.into())])];
+    let path = asm.to_str().unwrap();
+    let body = r.ok("setBreakpoints", obj([("source", obj([("path", path.into())])), ("breakpoints", lines.into())]));
+    let ids: Vec<Value> = body["breakpoints"].as_array().iter().map(|b| b["id"].clone()).collect();
+    r.ok("continue", obj([("threadId", 1.into())]));
+    for (id, name, line) in [(&ids[0], "a.go", a), (&ids[1], "b.go", b)] {
+        let stopped = r.event("stopped");
+        assert_eq!(stopped["hitBreakpointIds"].as_array(), std::slice::from_ref(id), "{name}");
+        assert_eq!(r.m.cpu().pc, 0x8000);
+        assert_eq!(r.top(), (name.to_string(), "overlays.asm".to_string(), line));
+        let body = r.ok("disassemble", obj([("memoryReference", "0x8000".into()), ("instructionCount", 1.into())]));
+        assert_eq!(body["instructions"].as_array()[0]["symbol"].as_str(), Some(name));
+        r.ok("continue", obj([("threadId", 1.into())]));
+    }
+    r.event("exited");
+}
+
 /// A program launched at the monitor's prompt: written to 0100h, stopped
 /// at its entry with nothing before it on the stack, run to its RET into
 /// MONITOR, which ends the session (spec §12.7).

@@ -1516,10 +1516,10 @@ It runs on the emulation thread, with the `Machine`, between `run_cycles` calls.
 - **Jump to Cursor** (`gotoTargets`, `goto`) on a line of source: PC goes to its code, and the stop is reported as `goto`.
 
 ### 12.6 Debug information
-- **`juku-asm -g bounce.asm`** writes the debug information, `bounce.dbg` beside `bounce.bin`, in JSON. Version 2:
+- **`juku-asm -g bounce.asm`** writes the debug information, `bounce.dbg` beside `bounce.bin`, in JSON. Version 3:
   ```json
   {
-    "version": 2,
+    "version": 3,
     "image": "bounce.bin",
     "load": 256,
     "size": 458,
@@ -1536,7 +1536,8 @@ It runs on the emulation thread, with the `Machine`, between `run_cycles` calls.
     ],
     "equs": [
       ["tto",65497]
-    ]
+    ],
+    "segments": []
   }
   ```
   - `-g`, as `-l` and `-s`, names its file as the image is, from the source or from `-o` (juku-sdk's `docs/asm.md`). Paths are relative to the `.dbg` file.
@@ -1544,7 +1545,12 @@ It runs on the emulation thread, with the `Machine`, between `run_cycles` calls.
   - `data` is the ranges DB, DW, DS, ALIGN and INCBIN made, joined where they meet.
   - `labels` are `[name, address]`, with the size of the line of data or the memory reserved in `BSS` at the label as a third field: what a watchpoint on it watches. `equs` are `[name, value]`. Both are in order of value.
   - Memory reserved past the image (a `BSS` area) is named in the labels, not in the lines.
-  - The loader takes version 2 only; `resources/symbols/` is in it too. Version 1, a row for each line and each symbol, took about five times the space.
+  - `lines`, `data` and `labels` are the program's own segment's. `segments` has an object for each of its other segments (juku-sdk's `docs/asm.md`, Segments): its `name`, its `kind` (`at`, `reloc` or `reloc page`), where it runs (`start`), where its bytes are in the image (`load`) and how many they are (`size`), and its own `lines`, `data` and `labels`, at the addresses the listing gives them.
+  - The loader takes version 3 only; `resources/symbols/` is in it too. Version 2 had no segments, and version 1, a row for each line and each symbol, took about five times the space.
+- **Overlays.** A segment `at` an address runs where it was assembled, but only once the program has copied it there, and two may run at the same address. The loader (`Info`) keeps such a segment's lines, data and labels apart, with its code's bytes, read from the image the debug information names. Before each request and at each breakpoint the server looks at memory (`Info::look`): the segment is in memory when the first byte of each of its instructions is there, which a program does not change as it may an operand. One with no instructions never is. While it is in memory, its lines, data and labels are those at its addresses, the program's own there hidden; while it is not, those addresses have no source and are disassembled as the bytes there. Where two are in memory by that, at an address both have, the one with more of its code's bytes there is the one shown.
+  - A breakpoint on a line of a segment is set at its addresses whether it is in memory or not, and stops only when the code there is that line's: a breakpoint on one overlay's line does not stop in another's at the same address. Jump to Cursor offers a line's addresses only where its code is in memory.
+  - Names in expressions are the program's in any segment, in memory or not.
+  - A `reloc` segment's lines and labels are at the addresses it was assembled at: once the program has moved it, they are not where it runs.
 - **Names** are case-sensitive, as written: `count:` and `COUNT equ 3` are two symbols; mnemonics, registers, directives and `high`/`low` are not. The server finds a name typed in another case when only one matches it ignoring case (`Info::value`): `PRINT` is `print` and `CONCH` RomBios's `conch`; an exact match comes first, and two that match ignoring case (`Count` for `count` and `COUNT`) are an error naming both. Registers are taken in any case before symbols.
 - **The server's tests** write juku-sdk's `bounce.asm` (from `juku-demos`) into their `CARGO_TARGET_TMPDIR`, assemble it there with `juku-asm`'s library, check the image against `juku-demos`' and write `bounce.bin` and `bounce.dbg` beside it. They find `bounce.asm`'s lines by their text (`bounce_line`), so that the demo can change above them.
 - **juku-sdk as a dependency.** The dev-dependencies `juku-asm` and `juku-i8080` (the server's) and `juku-demos` (the core's and the server's) are git dependencies on `https://github.com/sinijarv-juku/juku-sdk` at a release tag, so that a clone of this repository alone builds and tests. Cargo reads every dependency of the workspace, dev-dependencies too, before it builds anything, so a path dependency would make even `build.sh` need juku-sdk beside it. To work on both, a `[patch]` of that URL in a cargo configuration outside both repositories (`../.cargo/config.toml`, which cargo finds in a parent folder) puts in the copy beside this one; docs/Development.md says how. While it is in place, `Cargo.lock` names the local copy, without a source.

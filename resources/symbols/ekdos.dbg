@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "comment": "EKDOS's page zero, from docs/Juku_machine_description.md §3.4 and the BIOS's source: the jumps to the warm boot and the BDOS, the I/O byte and the current drive, the FCBs and the buffer the CCP sets. The debugger loads them when EKDOS is in memory (spec §12.6). The equs are juku-sdk's ekdos.inc's constants and fields: CP/M 2.2's BDOS function numbers and the offsets in its structs.",
   "labels": [
     ["wboot",0],

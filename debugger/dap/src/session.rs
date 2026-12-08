@@ -138,6 +138,8 @@ struct Breakpoint {
     /// The source file and the line asked for, for a line's breakpoint.
     file: Option<PathBuf>,
     line: u32,
+    /// The line it is on: the one asked for, or the next with code.
+    found: u32,
     when: When,
 }
 
@@ -584,6 +586,7 @@ impl Session {
         // A stop the session gives its own reason to (entry, goto) has been
         // through the breakpoints already, or never was a breakpoint's.
         if self.reason.is_none() && matches!(stop, Stop::Breakpoint | Stop::Watch(_)) {
+            self.info.look(|a| m.peek(a));
             match self.breakpoints_fire(m, stop) {
                 Some(fired) => ids = fired,
                 None => {
@@ -632,10 +635,13 @@ impl Session {
     /// The breakpoints or watchpoints a stop reached, with their conditions
     /// and hit counts worked out and log points' messages sent. The ids of
     /// those that stop, or None if none does. A stop no breakpoint of the
-    /// client's accounts for stops.
+    /// client's accounts for stops. A line's breakpoint is reached only
+    /// where the code in memory is that line's: an overlay's line, not
+    /// another's at the same address.
     fn breakpoints_fire(&mut self, m: &Machine, stop: Stop) -> Option<Vec<i64>> {
         let pc = m.cpu().pc;
         let (info, mut log, mut ids, mut reached) = (&self.info, Vec::new(), Vec::new(), false);
+        let mut elsewhere = false;
         let mut fire = |id: i64, when: &mut When| {
             reached = true;
             match when.fire(m, info, &mut log) {
@@ -661,14 +667,17 @@ impl Session {
             }
             _ => {
                 for b in self.breakpoints.iter_mut().filter(|b| b.addrs.contains(&pc)) {
-                    fire(b.id, &mut b.when);
+                    match &b.file {
+                        Some(file) if !info.on_line(pc, file, b.found) => elsewhere = true,
+                        _ => fire(b.id, &mut b.when),
+                    }
                 }
             }
         }
         for line in log {
             self.event("output", obj([("category", "console".into()), ("output", (line + "\n").into())]));
         }
-        (!reached || !ids.is_empty()).then_some(ids)
+        (!(reached || elsewhere) || !ids.is_empty()).then_some(ids)
     }
 
     /// The app's Pause.
@@ -706,6 +715,7 @@ impl Session {
         }
         let command = message["command"].as_str().unwrap_or("");
         let args = &message["arguments"];
+        self.info.look(|a| m.peek(a));
         let result = self.request(command, args, m);
         let ok = result.is_ok();
         let mut response = obj([
@@ -880,7 +890,7 @@ impl Session {
         self.launch(&settings, m)?;
         for b in &mut self.breakpoints {
             if let Some(file) = &b.file {
-                b.addrs = self.info.breakpoint(file, b.line).map_or(Vec::new(), |(_, addrs)| addrs);
+                (b.found, b.addrs) = self.info.breakpoint(file, b.line).unwrap_or((b.line, Vec::new()));
             }
         }
         self.internal.clear();
@@ -1038,7 +1048,7 @@ impl Session {
                 Some((found, addrs)) => {
                     let id = self.next_id;
                     self.next_id += 1;
-                    self.breakpoints.push(Breakpoint { id, addrs, file: Some(file.clone()), line, when: When::from(bp) });
+                    self.breakpoints.push(Breakpoint { id, addrs, file: Some(file.clone()), line, found, when: When::from(bp) });
                     answers.push(obj([("id", id.into()), ("verified", true.into()), ("line", found.into()), ("source", source(&file))]));
                 }
                 None => {
@@ -1134,7 +1144,7 @@ impl Session {
         let mut registers = scope("Registers", REGISTERS, false);
         registers.set("presentationHint", "registers".into());
         let mut scopes = vec![registers, scope("Devices", DEVICES, false)];
-        if !self.info.labels().is_empty() {
+        if self.info.has_labels() {
             scopes.push(scope("Symbols", SYMBOLS, true));
         }
         scopes.push(scope("Machine", MACHINE, false));
@@ -1215,12 +1225,11 @@ impl Session {
             Some(SYMBOLS) => self
                 .info
                 .labels()
-                .iter()
                 .map(|(a, name)| {
-                    let word = u16::from_le_bytes([m.peek(*a), m.peek(a.wrapping_add(1))]);
-                    let value = hex16(*a) + ": " + &hex8(m.peek(*a)) + ", word " + &hex16(word);
+                    let word = u16::from_le_bytes([m.peek(a), m.peek(a.wrapping_add(1))]);
+                    let value = hex16(a) + ": " + &hex8(m.peek(a)) + ", word " + &hex16(word);
                     let mut var = plain(name, value);
-                    var.set("memoryReference", reference(*a));
+                    var.set("memoryReference", reference(a));
                     var
                 })
                 .collect(),
@@ -1368,13 +1377,15 @@ impl Session {
     }
 
     /// Where Jump to Cursor can go on a line of source: where its code
-    /// starts, or that of the next line with code.
+    /// starts, or that of the next line with code, where that code is in
+    /// memory.
     fn goto_targets(&self, args: &Value) -> Value {
         let file = normal_path(Path::new(args["source"]["path"].as_str().unwrap_or("")));
         let line = args["line"].as_i64().and_then(|l| u32::try_from(l).ok()).unwrap_or(0);
         let targets: Vec<Value> = match self.info.breakpoint(&file, line) {
             Some((found, addrs)) => addrs
                 .iter()
+                .filter(|&&a| self.info.on_line(a, &file, found))
                 .map(|&a| {
                     obj([
                         ("id", (a as i64).into()),
@@ -1451,7 +1462,7 @@ impl Session {
                 Some(a) => {
                     let id = self.next_id;
                     self.next_id += 1;
-                    self.breakpoints.push(Breakpoint { id, addrs: vec![a as u16], file: None, line: 0, when: When::from(bp) });
+                    self.breakpoints.push(Breakpoint { id, addrs: vec![a as u16], file: None, line: 0, found: 0, when: When::from(bp) });
                     answers.push(obj([("id", id.into()), ("verified", true.into()), ("instructionReference", reference(a as u16))]));
                 }
                 None => answers.push(obj([("verified", false.into()), ("message", "Not an address".into())])),
