@@ -296,7 +296,7 @@ fn create_menu_bar() -> Result<HMENU> {
     add_item(machine, ID_POWER_CYCLE, "Power Cycle", "Alt+Shift+R")?;
     SYSTEM_ROM_MENU.set(add_submenu(machine, "System ROM")?.0 as isize);
     EXPANSION_ROM_MENU.set(add_submenu(machine, "Expansion ROM")?.0 as isize);
-    add_item(machine, ID_RAM_DISK, "RAM Disk Card", "")?;
+    add_item(machine, ID_RAM_DISK, "RAM Disk", "")?;
     add_separator(machine)?;
     add_item(machine, ID_OPEN_SNAPSHOT, "Open Snapshot…", "Alt+O")?;
     add_item(machine, ID_SAVE_SNAPSHOT, "Save Snapshot…", "Alt+Shift+S")?;
@@ -1130,7 +1130,7 @@ fn main() {
         fatal_error("ROM files are missing or damaged.");
     };
 
-    // The expansion ROM, the RAM disk card, the key click, the drive sounds
+    // The expansion ROM, the RAM disk, the key click, the drive sounds
     // and the T3.2 clock, before the machine runs.
     let mut alerts: Vec<Alert> = rom_alert.into_iter().collect();
     let mut roms = InstalledRoms::new(rom_name);

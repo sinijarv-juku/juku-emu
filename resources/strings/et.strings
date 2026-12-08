@@ -160,9 +160,9 @@
 "Expansion ROM:" = "Laiendus-ROM:";
 "None" = "Puudub";
 "Start it with A at the * prompt. Changing it restarts the machine." = "Käivita see käsuga A viiba * juures. Muutmine käivitab masina uuesti.";
-"RAM Disk Card" = "Mäluketas";
+"RAM Disk" = "Mäluketas";
 "RAM Disk:" = "Mäluketas:";
-"192 KB Card" = "192 KB kaart";
+"192 KB Extra RAM" = "192 KB lisamälu";
 "EKDOS 2.29 and 2.30 use it as drive C:. Changing it restarts the machine." = "EKDOS 2.29 ja 2.30 kasutavad seda kettana C:. Muutmine käivitab masina uuesti.";
 "Timer T3.2:" = "Taimer T3.2:";
 "Clock at 1.23 MHz" = "Taktsagedus 1,23 MHz";
@@ -262,7 +262,7 @@
 "&Power Cycle" = "Lülita &välja ja sisse";
 "&System ROM" = "&Süsteemi-ROM";
 "&Expansion ROM" = "La&iendus-ROM";
-"&RAM Disk Card" = "&Mäluketas";
+"&RAM Disk" = "&Mäluketas";
 "&Pause" = "&Paus";
 "&Warp Speed" = "&Turbokiirus";
 "&Insert…" = "&Sisesta…";

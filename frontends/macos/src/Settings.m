@@ -30,7 +30,7 @@ static NSString *const kSettingDriveIdleMute = @"DriveIdleMute";         // the 
 static NSString *const kSettingPrinterSounds = @"PrinterSounds";         // the printer's sounds on/off
 static NSString *const kSettingPrinterSoundsVolume = @"PrinterSoundsVolume"; // 0–2, 1 = the recording's level halved
 static NSString *const kSettingT32FastClock = @"T32FastClock";           // timer T3.2 at 1.23 MHz instead of the frame rate
-static NSString *const kSettingRamDisk = @"RAMDiskCard";               // the RAM disk card, EKDOS's drive C:, is plugged in
+static NSString *const kSettingRamDisk = @"RAMDisk";                   // the board has the RAM disk, EKDOS's drive C:
 static NSString *const kSettingDebugger = @"AcceptDebugger";             // the debug server listens (spec §12.3)
 static NSString *const kSettingDebuggerPort = @"DebuggerPort";           // its TCP port on 127.0.0.1
 static NSString *const kSettingSystemRom = @"SystemROM";                 // bundled ROM name or file path (Roms.m)

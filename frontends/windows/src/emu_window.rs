@@ -485,7 +485,7 @@ impl Emu {
     }
 
     /// The settings changed (the Mac's applySettings and the view's
-    /// NSUserDefaultsDidChangeNotification): the ROMs, the RAM disk card,
+    /// NSUserDefaultsDidChangeNotification): the ROMs, the RAM disk,
     /// the key click, the drive and printer sounds, the T3.2 clock, the picture and the
     /// mouse speed follow them. Returns what could not be applied.
     pub fn apply_settings(&mut self) -> Vec<Alert> {

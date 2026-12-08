@@ -332,7 +332,7 @@ static NSView *paneView(NSGridView *grid)
     [_expansionRom setTarget:self];
     [_expansionRom setAction:@selector(expansionRomChanged:)];
 
-    _ramDisk = [NSButton checkboxWithTitle:localized(@"192 KB Card") target:self action:@selector(ramDiskChanged:)];
+    _ramDisk = [NSButton checkboxWithTitle:localized(@"192 KB Extra RAM") target:self action:@selector(ramDiskChanged:)];
     _t32FastClock = [NSButton checkboxWithTitle:localized(@"Clock at 1.23 MHz") target:self action:@selector(t32FastClockChanged:)];
     _debugger = [NSButton checkboxWithTitle:localized(@"Accept Connections") target:self action:@selector(debuggerChanged:)];
     _debuggerNote = formNote(@"");

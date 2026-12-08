@@ -13,7 +13,8 @@ RomBios in ROM and EKDOS, a CP/M compatible system, on 5.25" floppies.
   floppy disk controller, the keyboard and the mouse. The behavior is
   derived from the ROMs, disk images, documentation and schematics.
   Programs that synchronize with the video beam should run correctly.
-  The 192 KB RAM disk card, EKDOS's drive C:, can be plugged in.
+  The 192 KB RAM disk that some main boards had, EKDOS's drive C:, can be
+  turned on.
   Not emulated: the cassette interface, the school network, the printer,
   and the external memory pages.
 - **Display:** a simulated CRT monitor with screen curvature, scanlines,
@@ -132,10 +133,10 @@ profile reads the same on any machine.
 **Expansion ROMs.** Machine → Expansion ROM → Other… plugs in a ROM file,
 such as JBASIC; type `A` at the `*` prompt to start it.
 
-**RAM disk.** Machine → RAM Disk Card plugs in the 192 KB card that
-EKDOS 2.29 and 2.30 use as drive C:, or takes it out; either restarts
-the machine. The card was not common, so it is out by default. Files on
-C: stay there after Reset, are lost with Power Cycle and when Juku quits,
+**RAM disk.** Machine → RAM Disk gives the main board the 192 KB of
+extra RAM that EKDOS 2.29 and 2.30 use as drive C:, or takes it away;
+either restarts the machine. Few boards had it, so it is off by default.
+Files on C: stay there after Reset, are lost with Power Cycle and when Juku quits,
 and are kept in snapshots.
 
 **Settings** has four panes. General: the mouse speed, the language and,
@@ -151,7 +152,7 @@ screen, the screen and the bezel, the screen and the badge, or the whole
 monitor.
 Sound: the key click, the drive sounds, their volume and how far apart
 the two drives are heard. Machine: the system ROM, the expansion ROM,
-the RAM disk card, the speed of the timer some programs need (RDEM, for one) and the
+the RAM disk, the speed of the timer some programs need (RDEM, for one) and the
 debugger.
 
 ## More

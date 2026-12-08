@@ -412,8 +412,8 @@ fn restore(emu: &mut Emu, file: &[u8]) -> Result<Vec<Alert>, &'static str> {
     // replaces the printer.
     crate::printer_window::collect(emu.machine());
     emu.machine().load_snapshot(file).map_err(error_format)?;
-    // The RAM disk card is the snapshot's, and the setting follows it, so
-    // that applying the settings leaves the card, and the machine, as they
+    // The RAM disk is the snapshot's, and the setting follows it, so that
+    // applying the settings leaves the RAM disk, and the machine, as they
     // are.
     let ram_disk = emu.machine().ram_disk().is_some();
     settings::set_bool_setting(settings::RAM_DISK, ram_disk);

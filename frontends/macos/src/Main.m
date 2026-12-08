@@ -92,7 +92,7 @@ static void createMenubar(DiskDrives *disks)
     [expansionMenu addItemWithTitle:@"" action:@selector(selectExpansionRomFile:) keyEquivalent:@""];
     addMenuItem(expansionMenu, @"Other…", @selector(chooseExpansionRomFile:), @"");
     [machineMenu setSubmenu:expansionMenu forItem:expansionItem];
-    addMenuItem(machineMenu, @"RAM Disk Card", @selector(toggleRamDisk:), @"");
+    addMenuItem(machineMenu, @"RAM Disk", @selector(toggleRamDisk:), @"");
     [machineMenu addItem:[NSMenuItem separatorItem]];
     addMenuItem(machineMenu, @"Open Snapshot…", @selector(openSnapshot:), @"o");
     NSMenuItem *saveSnapshot = addMenuItem(machineMenu, @"Save Snapshot…", @selector(saveSnapshot:), @"s");
@@ -575,9 +575,9 @@ static void fatalError(NSString *message)
         return NO;
     }
 
-    // The RAM disk card is the snapshot's. The setting follows it before
+    // The RAM disk is the snapshot's. The setting follows it before
     // anything else changes a setting, so that applying the settings leaves
-    // the card, and the machine, as they are.
+    // the RAM disk, and the machine, as they are.
     setSetting(kSettingRamDisk, @(juku_ram_disk(_machine)));
 
     NSDictionary<NSString *, NSString *> *meta = parseSnapshotMeta(snapshotSection(file, "meta"));
@@ -782,7 +782,7 @@ static void fatalError(NSString *message)
 }
 
 // Every defaults change lands here. A new system ROM or expansion ROM, or
-// the RAM disk card plugged in or out, cold-starts the machine, like
+// the RAM disk turned on or off, cold-starts the machine, like
 // changing the hardware with the power off.
 // The key click patch is cheap and idempotent, and a new ROM needs it again.
 // So are the drive sounds' settings and the T3.2 clock.

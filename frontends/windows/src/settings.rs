@@ -56,7 +56,7 @@ pub const DRIVE_IDLE_MUTE: &str = "DriveIdleMute"; // the motor fades out 10 s a
 pub const PRINTER_SOUNDS: &str = "PrinterSounds"; // the printer's sounds on/off
 pub const PRINTER_SOUNDS_VOLUME: &str = "PrinterSoundsVolume"; // 0–2, 1 = the recording's level halved
 pub const T32_FAST_CLOCK: &str = "T32FastClock"; // timer T3.2 at 1.23 MHz instead of the frame rate
-pub const RAM_DISK: &str = "RAMDiskCard"; // the RAM disk card, EKDOS's drive C:, is plugged in
+pub const RAM_DISK: &str = "RAMDisk"; // the board has the RAM disk, EKDOS's drive C:
 pub const SYSTEM_ROM: &str = "SystemROM"; // bundled ROM name or file path (roms.rs)
 pub const SYSTEM_ROM_FILE: &str = "SystemROMFile"; // the user's last ROM file, a path
 pub const EXPANSION_ROM: &str = "ExpansionROM"; // path of the plugged-in expansion ROM; absent = none
@@ -307,8 +307,8 @@ pub fn apply_sounds(m: &mut juku::Machine) {
     m.set_printer_sounds_volume(f32_setting(PRINTER_SOUNDS_VOLUME, 1.0));
 }
 
-/// Plugs the RAM disk card in or takes it out as the setting says (MD
-/// §3.5). A change cold-starts the machine; the same setting again does
+/// Fits the RAM disk to the board or takes it off as the setting says
+/// (MD §3.5). A change cold-starts the machine; the same setting again does
 /// nothing.
 pub fn apply_ram_disk(m: &mut juku::Machine) {
     m.set_ram_disk(bool_setting(RAM_DISK, false));

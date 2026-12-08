@@ -30,19 +30,19 @@ pub const CYCLES_PER_FRAME: u64 = 313 * CYCLES_PER_LINE;
 pub const ROM_SIZE: usize = 0x4000;
 pub const RAM_SIZE: usize = 0x10000;
 
-/// The RAM disk card (MD §3.5): its pages 1–6, 32 KB each.
+/// The RAM disk on the main board (MD §3.5): its pages 1–6, 32 KB each.
 pub const RAM_DISK_SIZE: usize = RAM_DISK_PAGES * RAM_DISK_PAGE;
 const RAM_DISK_PAGES: usize = 6;
 const RAM_DISK_PAGE: usize = 0x8000;
-/// The page the RomBios latches to close the card, and the one a reset
+/// The page the RomBios latches to close the RAM disk, and the one a reset
 /// leaves latched.
 const RAM_DISK_CLOSED: u8 = 7;
-/// PA5 latches PA0–PA2 as the card's page.
+/// PA5 latches PA0–PA2 as the RAM disk's page.
 const RAM_DISK_STROBE: u8 = 0x20;
 
 // Layout of `System::mem`: RAM, ROM, the external window (the expansion ROM,
-// FFh where there is none), one page that swallows writes, then the RAM disk
-// card's pages.
+// FFh where there is none), one page that swallows writes, then the RAM disk's
+// pages.
 const PAGE: usize = 0x400;
 const ROM_OFS: usize = RAM_SIZE;
 const EXP_OFS: usize = ROM_OFS + ROM_SIZE;
@@ -138,10 +138,10 @@ struct System {
     read_map: [usize; 64],
     write_map: [usize; 64],
     mode: u8,
-    /// The RAM disk card is plugged in (MD §3.5).
+    /// The board has the RAM disk (MD §3.5).
     ram_disk: bool,
-    /// The card's page, latched from PA0–PA2 while PA5 is high: pages 1–6
-    /// are open at 4000–BFFF, the others leave the card closed.
+    /// The RAM disk's page, latched from PA0–PA2 while PA5 is high: pages
+    /// 1–6 are open at 4000–BFFF, the others leave the RAM disk closed.
     ram_disk_page: u8,
     /// Emulated time in CPU cycles since power-on.
     cycles: u64,
@@ -308,9 +308,10 @@ impl Machine {
         self.reset(true);
     }
 
-    /// Plugs in the RAM disk card (MD §3.5) or takes it out. A change
-    /// cold-starts the machine: the card sits on the I-41 bus and is changed
-    /// with the power off, so it starts empty. Disks stay in their drives.
+    /// Fits the RAM disk to the main board (MD §3.5) or takes it off. A
+    /// change cold-starts the machine: the board's memory is changed with
+    /// the power off, so the RAM disk starts empty. Disks stay in their
+    /// drives.
     pub fn set_ram_disk(&mut self, on: bool) {
         if on != self.sys.ram_disk {
             self.sys.ram_disk = on;
@@ -318,7 +319,7 @@ impl Machine {
         }
     }
 
-    /// The RAM disk card's pages 1–6, or `None` with no card plugged in.
+    /// The RAM disk's pages 1–6, or `None` when the board has none.
     pub fn ram_disk(&self) -> Option<&[u8]> {
         self.sys.ram_disk.then(|| &self.sys.mem[DISK_OFS..])
     }
@@ -721,7 +722,7 @@ struct Restored<'a> {
     rom: Vec<u8>,
     click_off: bool,
     expansion: Vec<u8>,
-    /// The RAM disk card's latched page and pages, if it is plugged in.
+    /// The RAM disk's latched page and pages, if the board has it.
     ram_disk: Option<(u8, Vec<u8>)>,
     pic: Pic,
     pit: [Pit; 3],
@@ -858,7 +859,7 @@ impl Machine {
                 w.packed(r.back);
             }),
         ];
-        // Only with the card plugged in: a snapshot without it has no card.
+        // Only with the RAM disk: a snapshot without it has none.
         if let Some(pages) = self.ram_disk() {
             list.push(section(*b"RDSK", |w| {
                 w.u8(s.ram_disk_page);
@@ -1570,7 +1571,7 @@ mod tests {
         mode_1(&mut m);
         m.sys.write(0x4000, 0x11);
         latch_ram_disk_page(&mut m, 1);
-        assert_eq!(m.peek(0x4000), 0x11, "no card: the board's RAM");
+        assert_eq!(m.peek(0x4000), 0x11, "no RAM disk: the board's RAM");
         assert!(m.ram_disk().is_none());
 
         m.set_ram_disk(true);
@@ -1588,7 +1589,7 @@ mod tests {
             assert_eq!(m.peek(0x4000), 0x00, "page {n}");
             assert_eq!(m.peek(0x4000 + n as u16), n, "page {n}");
             assert_eq!(m.peek(0xBFFF), 0x10 + n, "page {n}");
-            assert_eq!(m.peek(0xC000), 0x33, "page {n}: above the card");
+            assert_eq!(m.peek(0xC000), 0x33, "page {n}: above the RAM disk");
             assert!(m.sys.reads_back(0x4000));
             assert_eq!(m.ram_disk().unwrap()[(n as usize - 1) * RAM_DISK_PAGE + n as usize], n);
         }
@@ -1609,7 +1610,7 @@ mod tests {
         }
 
         m.reset(false);
-        assert_eq!(m.peek(0x4003), 0x00, "a warm reset closes the card");
+        assert_eq!(m.peek(0x4003), 0x00, "a warm reset closes the RAM disk");
         assert_eq!(m.ram_disk().unwrap()[2 * RAM_DISK_PAGE + 3], 3, "and keeps it");
         m.reset(true);
         assert!(m.ram_disk().unwrap().iter().all(|&b| b == 0), "a cold start empties it");

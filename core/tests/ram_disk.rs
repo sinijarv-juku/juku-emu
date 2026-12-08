@@ -1,4 +1,4 @@
-//! The RAM disk card behind EKDOS's drive C: (MD §3.5), driven by the
+//! The RAM disk behind EKDOS's drive C: (MD §3.5), driven by the
 //! RomBios's own code. The EKDOS test boots from jukprog1.juk in the
 //! JUKU_TEST_DISKS directory, and is skipped without it.
 
@@ -57,14 +57,14 @@ fn mark_entry_1(m: &mut Machine) {
 }
 
 #[test]
-fn the_rombios_formats_the_card_once() {
+fn the_rombios_formats_the_ram_disk_once() {
     for name in ROMS {
         let rom = load_rom_named(name);
         let mut m = Machine::new(&rom).unwrap();
         m.set_ram_disk(true);
         run_to_prompt(&mut m, &rom, 10.0);
         m.poke(0x4000, 0xA5);
-        assert_eq!(check_ram_disk(&mut m), 0x00, "{name}: a card");
+        assert_eq!(check_ram_disk(&mut m), 0x00, "{name}: a RAM disk");
         assert_eq!(m.ram()[0x4000], 0xA5, "{name}: the board's RAM is left as it was");
         let disk = m.ram_disk().unwrap();
         assert_eq!(disk[..12], LABEL, "{name}");
@@ -79,7 +79,7 @@ fn the_rombios_formats_the_card_once() {
         assert_eq!(check_ram_disk(&mut m), 0x00, "{name}");
         assert_eq!(m.ram_disk().unwrap()[0x20], 0x00, "{name}: not formatted again");
 
-        // A cold start empties the card, and the check formats it again.
+        // A cold start empties the RAM disk, and the check formats it again.
         m.reset(true);
         run_to_prompt(&mut m, &rom, 10.0);
         assert_eq!(check_ram_disk(&mut m), 0x00, "{name}");
@@ -88,7 +88,7 @@ fn the_rombios_formats_the_card_once() {
 }
 
 #[test]
-fn without_a_card_the_check_fails() {
+fn without_a_ram_disk_the_check_fails() {
     for name in ROMS {
         let rom = load_rom_named(name);
         let mut m = Machine::new(&rom).unwrap();
@@ -99,7 +99,7 @@ fn without_a_card_the_check_fails() {
     }
 }
 
-/// EKDOS 2.30 lists drive C: when the card is plugged in, and a file saved
+/// EKDOS 2.30 lists drive C: when the board has the RAM disk, and a file saved
 /// there is still there after the RESET button.
 #[test]
 fn ekdos_keeps_a_file_on_drive_c_across_a_warm_reset() {
@@ -110,7 +110,7 @@ fn ekdos_keeps_a_file_on_drive_c_across_a_warm_reset() {
     let mut m = Machine::new(&rom).unwrap();
     m.insert_disk(0, image.clone(), true).unwrap();
     boot_ekdos(&mut m, &rom);
-    assert!(!screen_text(&m, &rom).iter().any(ram_disk), "no card, no C:");
+    assert!(!screen_text(&m, &rom).iter().any(ram_disk), "no RAM disk, no C:");
 
     let mut m = Machine::new(&rom).unwrap();
     m.set_ram_disk(true);
@@ -128,10 +128,10 @@ fn ekdos_keeps_a_file_on_drive_c_across_a_warm_reset() {
     assert!(text.iter().any(|l| l == "C:X       .COM"), "{}", text.join("\n"));
 }
 
-/// A snapshot holds the card's pages and its open page; one without the
-/// card takes it out.
+/// A snapshot holds the RAM disk's pages and its open page; one without
+/// the RAM disk takes it away.
 #[test]
-fn snapshots_hold_the_card() {
+fn snapshots_hold_the_ram_disk() {
     use juku::snapshot::{Sections, SnapshotError, SnapshotWriter};
     let rom = load_rom();
     let mut a = Machine::new(&rom).unwrap();
@@ -153,7 +153,7 @@ fn snapshots_hold_the_card() {
     let mut c = Machine::new(&rom).unwrap();
     run_to_prompt(&mut c, &rom, 10.0);
     b.load_snapshot(&c.save_snapshot(None, &[]).unwrap()).unwrap();
-    assert!(b.ram_disk().is_none(), "no card in the snapshot");
+    assert!(b.ram_disk().is_none(), "no RAM disk in the snapshot");
 
     // A page that is not 0–7 makes the file damaged.
     let sections = Sections::parse(&file).unwrap();
