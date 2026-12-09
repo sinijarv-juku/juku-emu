@@ -36,8 +36,8 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, COLOR_HIGHLIGHT, ClientToScreen, EndPaint, GetMonitorInfoW, GetSysColor, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    PAINTSTRUCT, ScreenToClient,
+    BeginPaint, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, ClientToScreen, EndPaint, GetMonitorInfoW, GetSysColor, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    PAINTSTRUCT, SYS_COLOR_INDEX, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -231,6 +231,9 @@ struct PrinterWindow {
     /// a drag that moves it: where it began, and the page's origin then.
     viewing: Option<PageView>,
     pan: Option<(POINT, (f32, f32))>,
+    /// The fit and the zoom of the page last shown, which the next one
+    /// shown takes, as the Mac's viewer keeps its magnification.
+    last_view: (Fit, f32),
     /// How far the column of pages is scrolled, in pixels.
     scroll: f32,
     hover: Option<Button>,
@@ -385,6 +388,7 @@ fn create(owner: HWND) -> Option<HWND> {
         anchor: None,
         viewing: None,
         pan: None,
+        last_view: (Fit::Width, 1.0),
         scroll: 0.0,
         hover: None,
         pressed: None,
@@ -460,6 +464,11 @@ fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
 fn ui_color(c: windows::Win32::Foundation::COLORREF, a: f32) -> D2D1_COLOR_F {
     let channel = |shift: u32| ((c.0 >> shift) & 0xFF) as f32 / 255.0;
     D2D1_COLOR_F { r: channel(0), g: channel(8), b: channel(16), a }
+}
+
+/// A system color (`COLOR_HIGHLIGHT`…) as Direct2D takes it, with alpha `a`.
+fn sys_color(index: SYS_COLOR_INDEX, a: f32) -> D2D1_COLOR_F {
+    ui_color(windows::Win32::Foundation::COLORREF(unsafe { GetSysColor(index) }), a)
 }
 
 /// Grey pixels, 255 the paper, as the bitmap's BGRA.
@@ -797,12 +806,17 @@ impl PrinterWindow {
     // ---- A page shown -----------------------------------------------------------
 
     /// Shows a page in the printer's place, or with None the printer. A
-    /// page shown again keeps its zoom; another fits as the last did, from
-    /// its top.
+    /// page shown again stays as it is; another takes the fit and the zoom
+    /// of the last one shown, with the printer shown between them or not,
+    /// and is shown from its top left corner.
     fn show(&mut self, id: Option<usize>) {
         self.pan = None;
         self.invalidate();
         let page = id.and_then(|n| PRINTED.with_borrow(|p| p.pages.iter().find(|page| page.id == n).cloned()));
+
+        if let Some(v) = &self.viewing {
+            self.last_view = (v.fit, v.zoom);
+        }
 
         let Some(page) = page else {
             self.viewing = None;
@@ -813,14 +827,15 @@ impl PrinterWindow {
             return;
         }
 
-        let fit = self.viewing.as_ref().map_or(Fit::Width, |v| if v.fit == Fit::None { Fit::Width } else { v.fit });
+        let (fit, zoom) = self.last_view;
         let image = render::render(&page.sheet, VIEWER_DPI);
-        self.viewing = Some(PageView { page, image, bitmap: None, zoom: 1.0, origin: (0.0, 0.0), fit });
+        self.viewing = Some(PageView { page, image, bitmap: None, zoom, origin: (0.0, 0.0), fit });
         self.refit();
-        let top = self.page_area().top + self.s(PAGE_MARGIN);
+        let area = self.page_area();
+        let m = self.s(PAGE_MARGIN);
 
         if let Some(v) = &mut self.viewing {
-            v.origin.1 = top;
+            v.origin = (area.left + m, area.top + m);
         }
 
         self.clamp();
@@ -1074,7 +1089,7 @@ impl PrinterWindow {
         let text = theme::text_color();
         let gray = theme::gray_text_color();
         let pages = self.pages();
-        let accent = ui_color(windows::Win32::Foundation::COLORREF(unsafe { GetSysColor(COLOR_HIGHLIGHT) }), 1.0);
+        let accent = sys_color(COLOR_HIGHLIGHT, 1.0);
         self.draw_printer_tile(target, brush, accent)?;
         self.draw_order(target, brush)?;
         unsafe { target.PushAxisAlignedClip(&list, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
@@ -1118,7 +1133,7 @@ impl PrinterWindow {
                 draw_bitmap(target, &bitmap, r);
             }
 
-            let label = self.graphics.text(&page_title(i + 1), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
+            let label = self.graphics.text(&page_title(number(page)), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
             unsafe { brush.SetColor(&ui_color(gray, 1.0)) };
             label.draw(target, brush, ((r.left + r.right - label.width) / 2.0).round(), r.bottom + s(4.0));
         }
@@ -1192,7 +1207,8 @@ impl PrinterWindow {
         self.draw_button(target, brush, Button::Order, r, &format!("{} ▾", localized(order)), 11.0, false)
     }
 
-    /// A push button, drawn pressed while held, or while `on`.
+    /// A push button, drawn pressed while held, or with `on` in the
+    /// selection's colors, as a segmented control's chosen segment.
     #[allow(clippy::too_many_arguments)]
     fn draw_button(
         &self,
@@ -1209,26 +1225,36 @@ impl PrinterWindow {
         let gray = theme::gray_text_color();
         let dark = theme::dark();
         let enabled = self.enabled(button);
-        let pressed = on || enabled && self.pressed == Some(button) && self.hover == Some(button);
+        let pressed = enabled && self.pressed == Some(button) && self.hover == Some(button);
         let hover = enabled && self.hover == Some(button);
-        let fill = match (dark, pressed, hover) {
-            (true, true, _) => ui_color(text, 0.05),
-            (true, false, true) => ui_color(text, 0.11),
-            (true, false, false) => ui_color(text, 0.08),
-            (false, true, _) => color(0xE8E8E8FF),
-            (false, false, true) => color(0xF9F9F9FF),
-            (false, false, false) => color(0xFFFFFFFF),
+        let fill = match (on, dark, pressed, hover) {
+            (true, _, true, _) => sys_color(COLOR_HIGHLIGHT, 0.85),
+            (true, _, false, _) => sys_color(COLOR_HIGHLIGHT, 1.0),
+            (false, true, true, _) => ui_color(text, 0.05),
+            (false, true, false, true) => ui_color(text, 0.11),
+            (false, true, false, false) => ui_color(text, 0.08),
+            (false, false, true, _) => color(0xE8E8E8FF),
+            (false, false, false, true) => color(0xF9F9F9FF),
+            (false, false, false, false) => color(0xFFFFFFFF),
         };
 
         unsafe {
             brush.SetColor(&fill);
             target.FillRoundedRectangle(&rounded(r, s(4.0)), brush);
-            brush.SetColor(&ui_color(text, if dark { 0.09 } else { 0.15 }));
-            target.DrawRoundedRectangle(&rounded(inset(r, 0.5), s(4.0)), brush, 1.0, None);
+
+            if !on {
+                brush.SetColor(&ui_color(text, if dark { 0.09 } else { 0.15 }));
+                target.DrawRoundedRectangle(&rounded(inset(r, 0.5), s(4.0)), brush, 1.0, None);
+            }
         }
 
         let set = self.graphics.text(title, s(size), DWRITE_FONT_WEIGHT_NORMAL, r.right - r.left - s(6.0))?;
-        unsafe { brush.SetColor(&if enabled { ui_color(text, 1.0) } else { ui_color(gray, 0.6) }) };
+        let ink = match (on, enabled) {
+            (true, _) => sys_color(COLOR_HIGHLIGHTTEXT, 1.0),
+            (false, true) => ui_color(text, 1.0),
+            (false, false) => ui_color(gray, 0.6),
+        };
+        unsafe { brush.SetColor(&ink) };
         set.draw_centered(target, brush, (r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
         Ok(())
     }
