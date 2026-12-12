@@ -169,11 +169,14 @@ pub(super) static TURN: Knock = Knock {
         modes: [0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000],
     };
 
-/// A spinning disk's steady noise.
-pub(super) const SPIN: [f32; BANDS] = [-99.0, -77.1, -60.3, -53.7, -50.6, -51.0, -53.8, -52.6, -52.2, -57.9, -99.0, -75.7, -52.8, -48.2, -52.9, -51.2, -49.7, -47.9, -45.2, -47.6, -99.0];
+/// A spinning disk's steady noise, less the room's: each band's power less
+/// the part that was there with the motor off.
+pub(super) const SPIN: [f32; BANDS] = [-99.0, -99.0, -68.0, -62.0, -52.9, -60.6, -99.0, -59.1, -55.4, -58.4, -99.0, -76.5, -53.0, -48.3, -53.2, -51.5, -49.9, -48.0, -45.2, -47.6, -99.0];
 
-/// The motor's hum: frequency (Hz) and amplitude.
-pub(super) const HUM: [(f32, f32); 8] = [(236.0, 0.00139), (288.0, 0.00308), (296.0, 0.00262), (355.0, 0.00154), (414.0, 0.00211), (473.0, 0.00145), (983.0, 0.00099), (994.0, 0.00106)];
+/// The motor's hum: frequency (Hz) and amplitude. Only the tones that come
+/// and go with the motor; the recording's others, at 236, 296, 355, 414 and
+/// 473 Hz (harmonics of 59.1 Hz), were there as loud with the motor off.
+pub(super) const HUM: [(f32, f32); 3] = [(288.0, 0.00308), (983.0, 0.00099), (994.0, 0.00106)];
 
 /// The drive frame's resonances: frequency (Hz) and decay time constant (s).
 pub(super) const MODES: [(f32, f32); 6] = [(193.0, 0.060), (392.0, 0.030), (616.0, 0.020), (1216.0, 0.016), (1448.0, 0.008), (2266.0, 0.012)];
