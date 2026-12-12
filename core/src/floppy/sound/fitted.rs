@@ -3,7 +3,8 @@
 //! and a long seek (spec §4.5). They were measured in the bands of
 //! [`CENTERS`] and then adjusted until the synthesis, rendered the same way,
 //! matched each recording's band levels; the recordings themselves are not
-//! part of the repository.
+//! part of the repository. A step's thump, what is the same in every step,
+//! was fitted to the steps' waveform instead.
 //!
 //! Gains are in dB (−99: none), `taus` in ms, times in s. Each sound's cues
 //! start where it is first heard.
@@ -131,13 +132,34 @@ pub(super) static EJECT: &[Cue] = &[
     }) },
 ];
 
-/// One step of the head.
+/// One step of the head: the part of it that is not the same every time,
+/// the rest being [`THUMP`].
 pub(super) static STEP: Knock = Knock {
         attack: 0.017,
-        gains: [-99.0, -62.8, -42.2, -65.2, -31.6, -41.0, -99.0, -37.8, -32.1, -47.0, -81.2, -28.3, -25.1, -28.3, -28.6, -35.5, -99.0, -31.3, -31.9, -52.0, -99.0],
+        gains: [-99.0, -64.6, -48.2, -67.4, -37.2, -43.3, -99.0, -39.0, -34.6, -47.7, -81.5, -28.7, -25.2, -28.3, -28.7, -35.5, -99.0, -31.3, -32.0, -52.0, -99.0],
         taus: [14.8, 13.9, 13.0, 9.4, 9.4, 9.4, 13.0, 16.8, 17.4, 17.4, 17.4, 13.8, 11.9, 11.9, 11.9, 9.9, 9.9, 9.9, 9.9, 11.0, 13.5],
         modes: [0.0035, 0.0006, 0.0008, 0.0080, 0.0000, 0.0023],
     };
+
+/// What is the same in every step: damped tones, each its frequency (Hz),
+/// decay time constant (ms), amplitude and phase (radians) at the step's
+/// start, fitted to the mean of 52 recorded steps aligned on each other.
+pub(super) const THUMP: [(f32, f32, f32, f32); 14] = [
+    (193.6, 37.95, 0.0110, 0.38),
+    (285.3, 24.02, 0.0073, -2.25),
+    (336.9, 17.37, 0.0092, -0.36),
+    (384.8, 72.09, 0.0041, 0.88),
+    (649.7, 5.98, 0.0319, -2.57),
+    (734.0, 11.51, 0.0207, -1.86),
+    (740.5, 0.73, 0.1800, 1.87),
+    (805.6, 2.63, 0.1209, -0.91),
+    (847.3, 17.85, 0.0250, 2.45),
+    (989.5, 10.47, 0.0169, -0.74),
+    (1218.4, 29.34, 0.0036, -0.82),
+    (1728.4, 8.56, 0.0210, 1.44),
+    (1883.2, 1.87, 0.0323, -1.97),
+    (2022.5, 19.79, 0.0056, -1.29),
+];
 
 /// The swish once a turn of a spinning disk.
 pub(super) static TURN: Knock = Knock {

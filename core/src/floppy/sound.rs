@@ -6,21 +6,23 @@
 //! third-octave band-passes, and each sound is a level per band over time:
 //! a knock rises and then dies away band by band, a rub (a disk sliding)
 //! follows an uneven envelope. Loud knocks also ring the drive frame's
-//! resonances. The sounds' numbers were fitted to the recordings and are in
+//! resonances. A step adds to its knock a thump of damped tones, the same
+//! every time, as a stepper's kick is, so that steps in a row are heard at
+//! their rate. The sounds' numbers were fitted to the recordings and are in
 //! [`fitted`]. The speaker mixes the result in after its own filters, since
 //! the drives are not heard through it.
 //!
 //! The bands cost the most, so what does not change from one time to the
 //! next is worked out once ([`Takes`]), when the sounds are first turned
 //! on: the spinning disk's noise, as two loops of different lengths played
-//! together, and each knock in a few takes of its noise. Only the rubs,
-//! rare and uneven, go through the bands as they play.
+//! together, each knock in a few takes of its noise, and the thump. Only
+//! the rubs, rare and uneven, go through the bands as they play.
 
 mod fitted;
 
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2, TAU};
 
-use fitted::{CENTERS, EJECT, HUM, INSERT, LEVER, MODES, SPIN, STEP, TURN};
+use fitted::{CENTERS, EJECT, HUM, INSERT, LEVER, MODES, SPIN, STEP, THUMP, TURN};
 
 /// What a drive did, for its sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,8 @@ const TAKES_OFTEN: usize = 8;
 /// so that they start as they would in a running bank (the lowest band's
 /// stages settle with a time constant of 7 ms).
 const SETTLE_SECS: f32 = 0.1;
+/// The thump fades in over this time (s), so that it starts without a click.
+const THUMP_FADE: f32 = 0.0005;
 /// The hum's oscillators are turned to the spindle's speed every this many
 /// samples.
 const HUM_EVERY: u32 = 64;
@@ -220,6 +224,9 @@ struct Takes {
     /// Each knock's takes at its full level, from its start until it is
     /// `SILENT`.
     knocks: Vec<(&'static Knock, Vec<Vec<f32>>)>,
+    /// A step's thump at its full level, until its tones' amplitudes sum to
+    /// under `SILENT`'s.
+    thump: Vec<f32>,
     /// The longest take, in samples.
     longest: usize,
 }
@@ -257,8 +264,26 @@ impl Takes {
                 (k, (0..n).map(|_| Self::knock(fs, &mut bands, &mut noise, k)).collect())
             })
             .collect();
-        let longest = knocks.iter().flat_map(|(_, t)| t.iter().map(Vec::len)).max().unwrap_or(1);
-        Takes { spin, knocks, longest }
+        let thump = Self::thump(fs);
+        let longest = knocks.iter().flat_map(|(_, t)| t.iter().map(Vec::len)).chain([thump.len()]).max().unwrap_or(1);
+        Takes { spin, knocks, thump, longest }
+    }
+
+    /// The thump: `THUMP`'s tones from the step on.
+    fn thump(fs: f32) -> Vec<f32> {
+        let tones = THUMP.map(|(f, tau, a, phase)| (TAU * f / fs, (-1000.0 / (tau * fs)).exp(), a, phase));
+        let mut env = tones.map(|(_, _, a, _)| a);
+        let fade = THUMP_FADE * fs;
+        let mut out = Vec::new();
+        while env.iter().sum::<f32>() > SILENT.sqrt() {
+            let i = out.len() as f32;
+            let y: f32 = tones.iter().zip(&env).map(|((w, _, _, phase), e)| e * (w * i + phase).cos()).sum();
+            out.push(y * (i / fade).min(1.0));
+            for (e, (_, d, _, _)) in env.iter_mut().zip(&tones) {
+                *e *= d;
+            }
+        }
+        out
     }
 
     /// A take of `knock`: noise through `bands`, each rising over the attack
@@ -381,7 +406,7 @@ impl Source {
     }
 
     /// Adds one of `takes`, not the one before, times `scale` to the sound
-    /// to come, from now on.
+    /// to come, from now on. With one take, it is that one.
     fn knock(&mut self, takes: &[Vec<f32>], scale: f32) {
         let n = takes.len();
         if n > 1 {
@@ -619,9 +644,15 @@ impl DriveSounds {
         self.since_step = 0;
         if stop {
             // Against its stop the head only jolts the carriage, harder.
-            self.knock(drive, 0.0, &STEP, scale * 1.4, 2.0);
+            scale *= 1.4;
+            self.knock(drive, 0.0, &STEP, scale, 2.0);
         } else {
             self.knock(drive, 0.0, &STEP, scale, 1.0);
+        }
+        // The thump starts with the knock: on the next sample, as the
+        // knock's voice adds its take then.
+        if let Some(takes) = &self.takes {
+            self.sources[drive as usize].knock(std::slice::from_ref(&takes.thump), scale);
         }
     }
 
@@ -927,6 +958,29 @@ mod tests {
             run(&mut s, 0.02);
             assert_ne!(s.sources[0].take, last);
             last = s.sources[0].take;
+        }
+    }
+
+    #[test]
+    fn steps_share_their_thump() {
+        // Below 1 kHz much of a step is its thump, the same every
+        // time, though each step's knock is another take of its noise.
+        let mut s = DriveSounds::new(48_000.0);
+        s.set_on(true);
+        let lows: Vec<Vec<f32>> = (0..4)
+            .map(|i| {
+                s.event(DriveEvent::Step { drive: 0, phase: i & 3, stop: false }, true);
+                // Its first 40 ms in the bands around 200 and 800 Hz.
+                let mut bands = [Band::new(48_000.0, 200.0), Band::new(48_000.0, 800.0)];
+                let step = run(&mut s, 0.3);
+                step[..1920].iter().map(|&x| bands.iter_mut().map(|b| b.tick(x)).sum()).collect()
+            })
+            .collect();
+        let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f32>();
+        for w in lows.windows(2) {
+            let corr = dot(&w[0], &w[1]) / (dot(&w[0], &w[0]) * dot(&w[1], &w[1])).sqrt();
+            println!("correlation {corr}");
+            assert!(corr > 0.4, "correlation {corr}");
         }
     }
 
