@@ -48,8 +48,8 @@ juku-emu/
 ├── run.sh                 # macOS: launches the app with its os_log stream attached
 ├── package.sh             # macOS: signed release build → target/Juku-<version>.dmg (§3.4)
 ├── build.cmd              # Windows: cargo with build-std → target\windows\Juku.exe (§11.1)
-├── README.md              # for users: features, installation, use, screenshots (docs/images/)
-├── docs/                  # this spec, the machine description, Development.md (building, tests, debugging), T3.2_and_TIMCNT.md, images/
+├── README.md              # for users: features, installation, getting started, screenshots (docs/images/)
+├── docs/                  # this spec, the machine and display descriptions, Usage.md (the user's guide), Development.md (building, tests, debugging), T3.2_and_TIMCNT.md, images/
 ├── tools/                 # scpdisk.py: flux dumps (.scp) to sector images (the assembler, disassembler and disk tool are juku-sdk's, ../juku-sdk, §12.6)
 ├── LICENSE                # MIT
 ├── .gitignore             # target, .* but .gitignore, .gitattributes, .github and .cargo, floppies

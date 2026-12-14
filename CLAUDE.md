@@ -63,12 +63,16 @@ or that programs should behave as they would there.
   tube's documented data, and what photos show of the picture, the glass
   and the case. All display information goes here; the spec cites it as
   "DD §n".
-- `README.md`: for people using the app: its features, installation, use
-  (the menus, the shortcuts on both systems) and the screenshots in
-  `docs/images/`. It describes the latest release, as it is the project
-  page's manual: a change users see goes in at the next release (see
-  Identifiers), not when it is made or merged, so the README never
-  offers what the released app lacks. The other documents change with
+- `README.md`: for people using the app: its features, installation,
+  how to start, and the screenshots in `docs/images/`.
+- `docs/Usage.md`: the user's guide: the menus, windows and settings,
+  and the shortcuts on both systems. Plain, readable English for users,
+  not the spec's detail: short sentences, a table where settings or
+  commands are listed.
+- The README and `docs/Usage.md` describe the latest release, as they are
+  the project page's manual: a change users see goes in at the next
+  release (see Identifiers), not when it is made or merged, so they never
+  offer what the released app lacks. The other documents change with
   the code.
 - `docs/Development.md`: building, the tests, juku-sdk as a git dependency
   and debugging Juku programs; for people working on the code.
@@ -267,8 +271,8 @@ made (0.5.0-dev after release 0.4.0). The OS fields take numbers only:
 they get `MAJOR.MINOR.PATCH` and the build number, 0 for `-dev` and 1 for a
 release; the app shows the version, a `-dev` build with its commit. While
 it is 0.x, a release need not be compatible with earlier ones; spec §3.3
-says what each part means from 1.0.0. To release, first bring `README.md` up
-to date with what users see changed since the last tag (`git log
+says what each part means from 1.0.0. To release, first bring `README.md` and
+`docs/Usage.md` up to date with what users see changed since the last tag (`git log
 vX.Y.Z..`, the spec's sections on it), then drop `-dev` in a commit
 of its own, `build: bump the version to X.Y.Z`, and tag it `vX.Y.Z`; the
 next commit starts `X.Y+1.0-dev`. The tag's workflow drafts the GitHub
