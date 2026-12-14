@@ -1168,7 +1168,7 @@ impl Emu {
     pub fn tick(&mut self, now: f64) {
         self.run_until(now);
         crate::keyboard_window::follow(&self.machine);
-        crate::printer_window::follow(&mut self.machine);
+        crate::printer_window::follow(&mut self.machine, self.tick_period);
 
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return; // what is on the screen when it comes back is drawn then

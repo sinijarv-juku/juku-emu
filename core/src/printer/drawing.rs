@@ -181,8 +181,10 @@ fn behind(p: &mut Picture, s: &Scene) {
 
     // The case's back, the full width of the case, farther from the light
     // than the front, with a lit edge along its top; the separator stands
-    // in it.
-    let case = Rect { x: 0.0, y: back, w: CASE_WIDTH, h: top - back + 4.0 };
+    // in it. It is one piece with the front: its rounded lower corners are
+    // under the front, below the front's rounded top corners, so that the
+    // case's sides run straight down past the front's top edge.
+    let case = Rect { x: 0.0, y: back, w: CASE_WIDTH, h: top - back + 8.0 };
     p.rounded_rect(case, 4.0);
     p.linear((0.0, back), (0.0, top), &[(0.0, CASE_TOP), (0.12, CASE_BACK), (1.0, CASE_BACK_LOW)]);
     p.rounded_rect(case, 4.0);

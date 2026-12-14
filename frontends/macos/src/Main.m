@@ -823,6 +823,7 @@ static void fatalError(NSString *message)
     juku_set_drive_idle_mute(_machine, settingBool(kSettingDriveIdleMute));
     juku_set_printer_sounds(_machine, settingBool(kSettingPrinterSounds));
     juku_set_printer_sounds_volume(_machine, (float)settingDouble(kSettingPrinterSoundsVolume));
+    juku_set_printer_sounds_width(_machine, (float)settingDouble(kSettingPrinterSoundsWidth));
     juku_set_t32_fast_clock(_machine, settingBool(kSettingT32FastClock));
     [self applyDebugger];
 }

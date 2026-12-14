@@ -1,6 +1,8 @@
 //! Sheets as pictures: each dot a round ink mark, darker where marks
 //! overlap, as a ribbon leaves them.
 
+use core::ops::Range;
+
 use super::{PIN_PITCH, Sheet, Strike, X_PER_INCH, Y_PER_INCH};
 
 /// The dot's diameter, in inches: 0.40 mm, matched by eye to the draft
@@ -31,12 +33,15 @@ pub fn render(sheet: &Sheet, dpi: u32) -> (u32, u32, Vec<u8>) {
 
 /// Adds `strikes` to a picture at `dpi`, `pixels` with `width` to a row:
 /// each mark takes INK of the light left where it covers. A picture can so
-/// be drawn as the sheet is printed, a strike at a time.
-pub fn draw(strikes: &[Strike], dpi: u32, pixels: &mut [u8], width: usize, height: usize) {
+/// be drawn as the sheet is printed, a strike at a time. Returns the rows
+/// the marks reach, empty when there are none, so that a window copies
+/// only those to the screen.
+pub fn draw(strikes: &[Strike], dpi: u32, pixels: &mut [u8], width: usize, height: usize) -> Range<usize> {
     let (w, h) = (width as i32, (height.min(pixels.len() / width.max(1))) as i32);
     let scale = dpi as f32;
     let r = DOT * scale / 2.0;
     let reach = r.ceil() as i32 + 1;
+    let (mut top, mut bottom) = (h, 0);
     for s in strikes {
         let cx = s.x as f32 / X_PER_INCH as f32 * scale;
         for pin in 0..9 {
@@ -45,7 +50,11 @@ pub fn draw(strikes: &[Strike], dpi: u32, pixels: &mut [u8], width: usize, heigh
             }
             let cy = (s.y + pin * PIN_PITCH) as f32 / Y_PER_INCH as f32 * scale;
             let (px, py) = (cx.floor() as i32, cy.floor() as i32);
-            for y in (py - reach).max(0)..(py + reach + 1).min(h) {
+            let rows = (py - reach).max(0)..(py + reach + 1).min(h);
+            if !rows.is_empty() {
+                (top, bottom) = (top.min(rows.start), bottom.max(rows.end));
+            }
+            for y in rows {
                 for x in (px - reach).max(0)..(px + reach + 1).min(w) {
                     let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
                     let cover = (r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
@@ -56,5 +65,29 @@ pub fn draw(strikes: &[Strike], dpi: u32, pixels: &mut [u8], width: usize, heigh
                 }
             }
         }
+    }
+    if top < bottom { top as usize..bottom as usize } else { 0..0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows `draw` returns hold every pixel it changed, and only a
+    /// little more.
+    #[test]
+    fn draw_returns_the_rows_it_marked() {
+        let (w, h, dpi) = (200, 400, 144);
+        let mut pixels = vec![255; w * h];
+        let strikes = [Strike { x: X_PER_INCH / 2, y: Y_PER_INCH, pins: 0b1_0000_0001 }];
+        let rows = draw(&strikes, dpi, &mut pixels, w, h);
+        let marked: Vec<usize> = (0..h).filter(|y| pixels[y * w..(y + 1) * w].iter().any(|&p| p < 255)).collect();
+        assert!(!marked.is_empty());
+        assert!(rows.contains(marked.first().unwrap()) && rows.contains(marked.last().unwrap()), "{rows:?} {marked:?}");
+        assert!(rows.len() <= marked.last().unwrap() - marked.first().unwrap() + 1 + 4, "{rows:?} {marked:?}");
+        // Off the picture, nothing.
+        let off = [Strike { x: 0, y: 10 * Y_PER_INCH, pins: 1 }];
+        assert!(draw(&off, dpi, &mut pixels, w, h).is_empty());
+        assert!(draw(&[], dpi, &mut pixels, w, h).is_empty());
     }
 }

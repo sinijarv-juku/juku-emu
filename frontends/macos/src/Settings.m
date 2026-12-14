@@ -29,6 +29,7 @@ static NSString *const kSettingDriveSoundsSpread = @"DriveSoundsSpread"; // 0–
 static NSString *const kSettingDriveIdleMute = @"DriveIdleMute";         // the motor fades out 10 s after the last disk command
 static NSString *const kSettingPrinterSounds = @"PrinterSounds";         // the printer's sounds on/off
 static NSString *const kSettingPrinterSoundsVolume = @"PrinterSoundsVolume"; // 0–2, 1 = the recording's level halved
+static NSString *const kSettingPrinterSoundsWidth = @"PrinterSoundsWidth";   // 0–1: how wide the head is heard along the line
 static NSString *const kSettingT32FastClock = @"T32FastClock";           // timer T3.2 at 1.23 MHz instead of the frame rate
 static NSString *const kSettingRamDisk = @"RAMDisk";                   // the board has the RAM disk, EKDOS's drive C:
 static NSString *const kSettingDebugger = @"AcceptDebugger";             // the debug server listens (spec §12.3)
@@ -71,6 +72,7 @@ static NSString *const kDefaultSystemRom = @"ekta37";
         kSettingDriveIdleMute: @NO,
         kSettingPrinterSounds: @YES,
         kSettingPrinterSoundsVolume: @1.0,
+        kSettingPrinterSoundsWidth: @0.32,
         kSettingT32FastClock: @NO,
         kSettingRamDisk: @NO,
         kSettingDebugger: @NO,

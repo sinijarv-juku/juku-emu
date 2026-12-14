@@ -370,7 +370,7 @@ struct Source {
 /// The gains into the left and right channels of a source at `position`,
 /// from −1 (left) to 1 (right): constant power, with the centre at unit gain
 /// in each channel.
-fn pan_gains(position: f32) -> (f32, f32) {
+pub(crate) fn pan_gains(position: f32) -> (f32, f32) {
     let angle = (position.clamp(-1.0, 1.0) + 1.0) * PI / 4.0;
     (SQRT_2 * angle.cos(), SQRT_2 * angle.sin())
 }

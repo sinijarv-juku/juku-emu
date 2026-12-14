@@ -111,6 +111,8 @@
 "Printer:" = "Printer:";
 "Printer Sounds" = "Printeri helid";
 "Printer Volume:" = "Printeri helitugevus:";
+"Printer Width:" = "Printeri laius:";
+"The sounds follow the print head along the line, left to right. The default is as wide as the line sounds from in front of the printer." = "Helid liiguvad koos printeripeaga mööda rida vasakult paremale. Vaikimisi on rida nii lai, nagu printeri ees istuja seda kuuleks.";
 "Keyboard" = "Klaviatuur";
 "Juku E5101 keyboard" = "Juku E5101 klaviatuur";
 "Click a key to press it. SHIFT and CTRL stay down until the next key." = "Klahvi vajutamiseks klõpsa sellel. SHIFT ja CTRL jäävad alla järgmise klahvini.";

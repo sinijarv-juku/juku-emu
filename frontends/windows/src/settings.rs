@@ -55,6 +55,7 @@ pub const DRIVE_SOUNDS_SPREAD: &str = "DriveSoundsSpread"; // 0–1: how far apa
 pub const DRIVE_IDLE_MUTE: &str = "DriveIdleMute"; // the motor fades out 10 s after the last disk command
 pub const PRINTER_SOUNDS: &str = "PrinterSounds"; // the printer's sounds on/off
 pub const PRINTER_SOUNDS_VOLUME: &str = "PrinterSoundsVolume"; // 0–2, 1 = the recording's level halved
+pub const PRINTER_SOUNDS_WIDTH: &str = "PrinterSoundsWidth"; // 0–1: how wide the head is heard along the line
 pub const T32_FAST_CLOCK: &str = "T32FastClock"; // timer T3.2 at 1.23 MHz instead of the frame rate
 pub const RAM_DISK: &str = "RAMDisk"; // the board has the RAM disk, EKDOS's drive C:
 pub const SYSTEM_ROM: &str = "SystemROM"; // bundled ROM name or file path (roms.rs)
@@ -306,6 +307,7 @@ pub fn apply_sounds(m: &mut juku::Machine) {
     m.set_drive_idle_mute(bool_setting(DRIVE_IDLE_MUTE, false));
     m.set_printer_sounds(bool_setting(PRINTER_SOUNDS, true));
     m.set_printer_sounds_volume(f32_setting(PRINTER_SOUNDS_VOLUME, 1.0));
+    m.set_printer_sounds_width(f32_setting(PRINTER_SOUNDS_WIDTH, juku::printer::sound::WIDTH));
 }
 
 /// Fits the RAM disk to the board or takes it off as the setting says

@@ -319,6 +319,17 @@ pub unsafe extern "C" fn juku_set_printer_sounds_volume(m: *mut Machine, volume:
     unsafe { &mut *m }.set_printer_sounds_volume(volume);
 }
 
+/// How wide the printer's head is heard along the line, from 0 (in the
+/// middle) to 1 (the line's ends in one speaker alone); 0.32 by default
+/// (spec §4.5).
+///
+/// # Safety
+/// `m` must be a valid machine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_set_printer_sounds_width(m: *mut Machine, width: f32) {
+    unsafe { &mut *m }.set_printer_sounds_width(width);
+}
+
 /// Releases every key, e.g. when the window loses focus.
 ///
 /// # Safety
@@ -934,17 +945,21 @@ pub unsafe extern "C" fn juku_printer_state(m: *mut Machine, out: *mut JukuPrint
 
 /// Draws the strikes printed on the sheet in the printer from the `from`th on into
 /// a picture at `dpi`: `pixels`, `width` × `height` bytes, 255 the paper
-/// (spec §4.5, `printer::render`).
+/// (spec §4.5, `printer::render`). `rows` gets the first row drawn into and
+/// the one after the last, the same row when nothing was drawn.
 ///
 /// # Safety
 /// `m` must be a valid machine pointer, `pixels` point to `width` × `height`
-/// writable bytes.
+/// writable bytes, and `rows` be null or valid for 2 values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn juku_printer_draw(m: *mut Machine, from: usize, dpi: u32, pixels: *mut u8, width: usize, height: usize) {
+pub unsafe extern "C" fn juku_printer_draw(m: *mut Machine, from: usize, dpi: u32, pixels: *mut u8, width: usize, height: usize, rows: *mut usize) {
     let p = unsafe { &mut *m }.printer();
     let (strikes, printed) = (&p.sheet().strikes, p.strikes_printed());
     let pixels = unsafe { core::slice::from_raw_parts_mut(pixels, width * height) };
-    printer::render::draw(&strikes[from.min(printed)..printed], dpi, pixels, width, height);
+    let drawn = printer::render::draw(&strikes[from.min(printed)..printed], dpi, pixels, width, height);
+    if !rows.is_null() {
+        unsafe { core::slice::from_raw_parts_mut(rows, 2) }.copy_from_slice(&[drawn.start, drawn.end]);
+    }
 }
 
 /// The printer picture's width in drawing units (`printer::drawing`).

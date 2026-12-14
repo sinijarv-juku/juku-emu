@@ -111,6 +111,8 @@
 "Printer:" = "Printer:";
 "Printer Sounds" = "Printer Sounds";
 "Printer Volume:" = "Printer Volume:";
+"Printer Width:" = "Printer Width:";
+"The sounds follow the print head along the line, left to right. The default is as wide as the line sounds from in front of the printer." = "The sounds follow the print head along the line, left to right. The default is as wide as the line sounds from in front of the printer.";
 "Keyboard" = "Keyboard";
 "Juku E5101 keyboard" = "Juku E5101 keyboard";
 "Click a key to press it. SHIFT and CTRL stay down until the next key." = "Click a key to press it. SHIFT and CTRL stay down until the next key.";

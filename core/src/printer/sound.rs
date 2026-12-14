@@ -17,22 +17,31 @@
 //! third-octave bands, each part's level following an envelope of its own.
 //! The paper feed is a thump and a rub of noise, and its motor steps,
 //! worked out once too.
+//!
+//! The sounds are in stereo. The strikes, the carriage's steps and hiss and
+//! the head's stops are heard where the head is along the line, from the
+//! left at column 0 to the right at column 80 at 10 cpi, as wide as the host
+//! sets (`set_width`); the paper feed, which turns the platen across the
+//! whole width, is heard in the middle.
 
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
-use crate::floppy::sound::{Band, level};
+use super::X_PER_INCH;
+use super::escp;
+use crate::floppy::sound::{Band, level, pan_gains};
 
 /// What the mechanism does, for its sound, at machine cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The carriage motor moves the head from `at` to `until`, a step every
-    /// `step` cycles.
-    Carriage { at: u64, until: u64, step: u64 },
-    /// `pins` pins strike the paper.
-    Strike { at: u64, pins: u8 },
-    /// The head stops at the end of a move.
-    Stop { at: u64 },
+    /// The carriage motor moves the head across the sheet from `from` to
+    /// `to` (1/1440" from its left edge) between `at` and `until`, a step
+    /// every `step` cycles.
+    Carriage { at: u64, until: u64, step: u64, from: i32, to: i32 },
+    /// `pins` pins strike the paper, the head at `x` across the sheet.
+    Strike { at: u64, pins: u8, x: i32 },
+    /// The head stops at `x` across the sheet at the end of a move.
+    Stop { at: u64, x: i32 },
     /// The paper feed's motor turns from `at` to `until`, a step every
     /// `step` cycles.
     Feed { at: u64, until: u64, step: u64 },
@@ -41,7 +50,7 @@ pub enum Event {
 impl Event {
     fn at(&self) -> u64 {
         match *self {
-            Event::Carriage { at, .. } | Event::Strike { at, .. } | Event::Stop { at } | Event::Feed { at, .. } => at,
+            Event::Carriage { at, .. } | Event::Strike { at, .. } | Event::Stop { at, .. } | Event::Feed { at, .. } => at,
         }
     }
 }
@@ -97,7 +106,7 @@ const LOOP_FADE: f32 = 0.003;
 /// It plays this much louder than the video's, dB: at the video's level
 /// it was hard to hear over the printing and the line feed.
 const STOP: [(f32, [f32; 3]); 19] = fitted::STOP;
-const STOP_BOOST: f32 = 3.0;
+const STOP_BOOST: f32 = 6.0;
 const STOP_PARTS: [&[(f32, f32)]; 3] = [&fitted::STOP_THUMP, &fitted::STOP_RATTLE, &fitted::STOP_CLICK];
 const STOPS: usize = 2;
 /// The paper feed's resonances, third-octave bands from 125 Hz to 4 kHz,
@@ -120,6 +129,15 @@ const THUMPS: usize = 8;
 const GAIN: f32 = 0.5;
 const MAX_VOLUME: f32 = 2.0;
 const FADE_SECS: f32 = 0.02;
+/// How wide the head is heard by default: the line's ends, column 0 and
+/// column 80 at 10 cpi, 8" apart, at −`WIDTH` (left) and `WIDTH` (right), on
+/// a scale where ±1 is one speaker alone. For a user 60 cm in front of the
+/// printer they are some 10° either side of the middle, a third of the way
+/// to stereo speakers at ±30°. The host may set another (`set_width`), for
+/// speakers placed otherwise.
+pub const WIDTH: f32 = 0.32;
+/// Half the line, from its middle to either end, 4", in 1/1440".
+const HALF_LINE: f32 = (4 * X_PER_INCH) as f32;
 /// The most events waiting: the mechanism plans a line at a time, and a
 /// line of the densest graphics has 1920 columns.
 const MAX_EVENTS: usize = 1 << 14;
@@ -176,15 +194,38 @@ impl<const N: usize> Bank<N> {
     }
 }
 
-/// A motor stepping from now until `until`.
+/// Where the head at `x` across the sheet is along the line, from −1 at
+/// column 0 to 1 at column 80 at 10 cpi, and no further.
+fn place(x: i32) -> f32 {
+    ((x - escp::left()) as f32 / HALF_LINE - 1.0).clamp(-1.0, 1.0)
+}
+
+/// A motor stepping from `at` until `until`, the next step at `next`, the
+/// head moving from place `from` to `to` (`place`).
 #[derive(Clone, Copy)]
 struct Run {
+    at: u64,
     next: u64,
     until: u64,
     step: u64,
+    from: f32,
+    to: f32,
 }
 
 impl Run {
+    fn new(at: u64, until: u64, step: u64, from: f32, to: f32) -> Run {
+        Run { at, next: at, until, step, from, to }
+    }
+
+    /// Where the head is at `now`.
+    fn place(&self, now: u64) -> f32 {
+        if self.until <= self.at {
+            return self.to;
+        }
+        let done = (now.clamp(self.at, self.until) - self.at) as f32 / (self.until - self.at) as f32;
+        self.from + (self.to - self.from) * done
+    }
+
     /// Steps due by `now`.
     fn steps(run: &mut Option<Run>, now: u64) -> u32 {
         let Some(r) = run else { return 0 };
@@ -207,6 +248,13 @@ pub struct PrinterSounds {
     level: f32,
     volume: f32,
     gain: f32,
+    /// How wide the head is heard: as set, and as heard, following it as
+    /// the gain follows the volume.
+    width: f32,
+    spread: f32,
+    /// Where the head is heard (`place`), and the stops.
+    head: f32,
+    stop_place: f32,
     events: VecDeque<Event>,
     noise: u32,
     /// The strikes' sounds: pins' impacts, each made of one shared by all
@@ -220,10 +268,10 @@ pub struct PrinterSounds {
     feed_step: Vec<f32>,
     thumps: Vec<Vec<f32>>,
     rub: Loop,
-    /// The strikes' and steps' sound to come, a sample apart, from
-    /// `ahead_at` on: as long as the longest, and how many samples of it
-    /// are left.
-    ahead: Vec<f32>,
+    /// The strikes' and steps' sound to come, left and right, a sample
+    /// apart, from `ahead_at` on: as long as the longest, and how many
+    /// samples of it are left.
+    ahead: Vec<[f32; 2]>,
     ahead_at: usize,
     ahead_left: usize,
     carriage_run: Option<Run>,
@@ -300,6 +348,10 @@ impl PrinterSounds {
             level: 0.0,
             volume: 1.0,
             gain: 1.0,
+            width: WIDTH,
+            spread: WIDTH,
+            head: -1.0,
+            stop_place: -1.0,
             events: VecDeque::new(),
             noise: 0x2545_F491,
             strikes: Vec::new(),
@@ -324,7 +376,7 @@ impl PrinterSounds {
         sounds.make_carriage();
         sounds.make_feed();
         let longest = sounds.strikes.iter().chain(&sounds.thumps).chain([&sounds.step, &sounds.feed_step]).map(Vec::len).max();
-        sounds.ahead = vec![0.0; longest.unwrap_or(1)];
+        sounds.ahead = vec![[0.0; 2]; longest.unwrap_or(1)];
         sounds
     }
 
@@ -397,12 +449,15 @@ impl PrinterSounds {
         (0..(LOOP_SECS * self.fs) as usize).map(|_| self.white() * level).collect()
     }
 
-    /// Adds `sound` times `scale` to the sound to come, from now on.
-    fn mix(&mut self, sound: &[f32], scale: f32) {
+    /// Adds `sound` times `scale` to the sound to come, from now on, heard
+    /// at `place` along the line.
+    fn mix(&mut self, sound: &[f32], scale: f32, place: f32) {
+        let (left, right) = pan_gains(place * self.spread);
         let (end, start) = self.ahead.split_at_mut(self.ahead_at);
         let wrap = sound.len().saturating_sub(start.len());
         for (y, x) in start.iter_mut().chain(&mut end[..wrap]).zip(sound) {
-            *y += scale * x;
+            y[0] += scale * left * x;
+            y[1] += scale * right * x;
         }
         self.ahead_left = self.ahead_left.max(sound.len());
     }
@@ -415,6 +470,7 @@ impl PrinterSounds {
     pub fn set_on(&mut self, on: bool) {
         if on && !self.on {
             self.gain = self.volume;
+            self.spread = self.width;
         }
         self.on = on;
     }
@@ -422,6 +478,14 @@ impl PrinterSounds {
     /// From 0 to `MAX_VOLUME`; 1 is the video's level halved.
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, MAX_VOLUME);
+    }
+
+    /// Sets how wide the head is heard along the line, from 0 (in the
+    /// middle wherever it is) to 1 (at the line's ends in one speaker
+    /// alone); `WIDTH` by default. A change is reached in about
+    /// `FADE_SECS`, as a new volume is.
+    pub fn set_width(&mut self, width: f32) {
+        self.width = width.clamp(0.0, 1.0);
     }
 
     /// Whether anything is playing or waiting to.
@@ -450,7 +514,7 @@ impl PrinterSounds {
         self.carriage_run = None;
         self.feed_run = None;
         self.stops = [None; STOPS];
-        self.ahead.fill(0.0);
+        self.ahead.fill([0.0; 2]);
         self.ahead_left = 0;
         self.hiss.level = 0.0;
         self.rub.level = 0.0;
@@ -465,8 +529,11 @@ impl PrinterSounds {
         x as i32 as f32 * (1.0 / 2_147_483_648.0)
     }
 
-    /// A stop starts, in place of the older of two playing.
-    fn start_stop(&mut self) {
+    /// A stop starts at `place` along the line, in place of the older of
+    /// two playing. Both are heard there: they overlap only when a move is
+    /// short, so not far apart.
+    fn start_stop(&mut self, place: f32) {
+        self.stop_place = place;
         if self.stops.iter().all(Option::is_none) {
             // The bands start from silence.
             self.stop_bands = STOP.map(|b| Band::new(self.fs, b.0));
@@ -504,24 +571,25 @@ impl PrinterSounds {
         out
     }
 
-    /// The sample ending at machine cycle `now`.
-    pub fn sample(&mut self, now: u64) -> f32 {
+    /// The sample ending at machine cycle `now`, left and right.
+    pub fn sample(&mut self, now: u64) -> (f32, f32) {
         let target = if self.on { 1.0 } else { 0.0 };
         if self.level == 0.0 && !self.on {
             // Faded out: what was to come is dropped.
             if self.busy() {
                 self.settle();
             }
-            return 0.0;
+            return (0.0, 0.0);
         }
         let k = 1.0 / (FADE_SECS * self.fs);
         self.level = if target > self.level { (self.level + k).min(1.0) } else { (self.level - k).max(0.0) };
         self.gain += (self.volume - self.gain) * k * 2.0;
+        self.spread += (self.width - self.spread) * k * 2.0;
 
         while let Some(e) = self.events.front().copied().filter(|e| e.at() <= now) {
             self.events.pop_front();
             match e {
-                Event::Strike { pins, .. } => {
+                Event::Strike { pins, x, .. } => {
                     // The pins land together, each not quite as hard as
                     // the others.
                     let each = (pins as f32).powf(PIN_POW);
@@ -531,44 +599,53 @@ impl PrinterSounds {
                     }
                     let pick = (self.noise as usize >> 8) % GRAINS;
                     let sound = std::mem::take(&mut self.strikes[pick]);
-                    self.mix(&sound, hard);
+                    self.mix(&sound, hard, place(x));
                     self.strikes[pick] = sound;
                 }
-                Event::Carriage { at, until, step } => self.carriage_run = Some(Run { next: at, until, step }),
-                Event::Stop { .. } => self.start_stop(),
+                Event::Carriage { at, until, step, from, to } => {
+                    self.carriage_run = Some(Run::new(at, until, step, place(from), place(to)));
+                }
+                Event::Stop { x, .. } => self.start_stop(place(x)),
                 Event::Feed { at, until, step } => {
                     if self.feed_run.is_none() {
                         let pick = (self.noise as usize >> 8) % THUMPS;
                         let thump = std::mem::take(&mut self.thumps[pick]);
-                        self.mix(&thump, 1.0);
+                        self.mix(&thump, 1.0, 0.0);
                         self.thumps[pick] = thump;
                     }
-                    self.feed_run = Some(Run { next: at, until, step });
+                    self.feed_run = Some(Run::new(at, until, step, 0.0, 0.0));
                 }
             }
+        }
+        if let Some(run) = &self.carriage_run {
+            self.head = run.place(now);
         }
         let steps = Run::steps(&mut self.carriage_run, now);
         if steps > 0 {
             let step = std::mem::take(&mut self.step);
-            self.mix(&step, steps as f32);
+            self.mix(&step, steps as f32, self.head);
             self.step = step;
         }
         let steps = Run::steps(&mut self.feed_run, now);
         if steps > 0 {
             let step = std::mem::take(&mut self.feed_step);
-            self.mix(&step, steps as f32);
+            self.mix(&step, steps as f32, 0.0);
             self.feed_step = step;
         }
         let fade = 1.0 / (LOOP_FADE * self.fs);
         let hiss = self.hiss.tick(self.carriage_run.is_some(), fade);
         let rub = self.rub.tick(self.feed_run.is_some(), fade);
-        let strike = std::mem::take(&mut self.ahead[self.ahead_at]);
+        let [left, right] = std::mem::take(&mut self.ahead[self.ahead_at]);
         self.ahead_at = (self.ahead_at + 1) % self.ahead.len();
         self.ahead_left = self.ahead_left.saturating_sub(1);
 
         let stop = self.stop_sample();
-        let out = strike + hiss + rub + stop;
-        out * GAIN * self.gain * self.level
+        let (hiss_left, hiss_right) = if hiss == 0.0 { (0.0, 0.0) } else { pan_gains(self.head * self.spread) };
+        let (stop_left, stop_right) = if stop == 0.0 { (0.0, 0.0) } else { pan_gains(self.stop_place * self.spread) };
+        let gain = GAIN * self.gain * self.level;
+        let left = left + hiss * hiss_left + rub + stop * stop_left;
+        let right = right + hiss * hiss_right + rub + stop * stop_right;
+        (left * gain, right * gain)
     }
 }
 
@@ -580,11 +657,13 @@ mod tests {
 
     const FS: u64 = 48_000;
 
-    /// The sounds of printing `data`, from the start until `secs`.
-    fn play(data: &[u8], volume: f32, secs: f64) -> (Vec<f32>, Fx800) {
+    /// The sounds of printing `data`, from the start until `secs`, left
+    /// and right, as wide as `width`.
+    fn play_stereo(data: &[u8], volume: f32, width: f32, secs: f64) -> (Vec<(f32, f32)>, Fx800) {
         let mut p = Fx800::new();
         let mut s = PrinterSounds::new(FS as f32);
         s.set_volume(volume);
+        s.set_width(width);
         s.set_on(true);
         for &b in data {
             p.receive(b, p.free_at());
@@ -592,6 +671,13 @@ mod tests {
         }
         let n = (secs * FS as f64) as u64;
         ((1..=n).map(|i| s.sample(i * CPU_HZ / FS)).collect(), p)
+    }
+
+    /// The sounds of printing `data`, heard in the middle: one channel.
+    fn play(data: &[u8], volume: f32, secs: f64) -> (Vec<f32>, Fx800) {
+        let (out, p) = play_stereo(data, volume, 0.0, secs);
+        assert!(out.iter().all(|(l, r)| l == r), "both channels the same");
+        (out.into_iter().map(|(l, _)| l).collect(), p)
     }
 
     fn rms(x: &[f32]) -> f32 {
@@ -618,20 +704,22 @@ mod tests {
             p.receive(b, p.free_at());
         }
         let events: Vec<Event> = p.take_sounds().collect();
-        let moves: Vec<u64> = events.iter().filter_map(|e| if let Event::Carriage { until, .. } = *e { Some(until) } else { None }).collect();
-        let stops: Vec<u64> = events.iter().filter_map(|e| if let Event::Stop { at } = *e { Some(at) } else { None }).collect();
+        let moves: Vec<(u64, i32)> =
+            events.iter().filter_map(|e| if let Event::Carriage { until, to, .. } = *e { Some((until, to)) } else { None }).collect();
+        let stops: Vec<(u64, i32)> = events.iter().filter_map(|e| if let Event::Stop { at, x } = *e { Some((at, x)) } else { None }).collect();
         assert!(moves.len() >= 2);
         assert_eq!(stops, moves, "a stop where each move ends");
 
         let mut s = PrinterSounds::new(FS as f32);
+        s.set_width(0.0);
         s.set_on(true);
         let at = FS / 10;
-        s.add([Event::Stop { at: at * CPU_HZ / FS }]);
-        let out: Vec<f32> = (1..=FS / 2).map(|i| s.sample(i * CPU_HZ / FS)).collect();
+        s.add([Event::Stop { at: at * CPU_HZ / FS, x: escp::left() }]);
+        let out: Vec<f32> = (1..=FS / 2).map(|i| s.sample(i * CPU_HZ / FS).0).collect();
         let at = at as usize;
         assert!(out[..at - 1].iter().all(|&v| v == 0.0), "nothing before its time");
         // The video's stop, at half its level, is 0.004 RMS over 0.15 s,
-        // and it plays 3 dB louder.
+        // and it plays 6 dB louder.
         let stop = rms(&out[at..at + FS as usize * 15 / 100]);
         assert!(stop > 0.004 && stop < 0.015, "{stop}");
         assert!(out[at + FS as usize * 17 / 100 + 1..].iter().all(|&v| v == 0.0), "over in 0.17 s");
@@ -663,9 +751,9 @@ mod tests {
         }
         s.add(p.take_sounds());
         for i in 1..FS * 9 / 10 {
-            assert_eq!(s.sample(i * CPU_HZ / FS), 0.0);
+            assert_eq!(s.sample(i * CPU_HZ / FS), (0.0, 0.0));
         }
-        assert!((FS..FS * 3 / 2).any(|i| s.sample(i * CPU_HZ / FS) != 0.0));
+        assert!((FS..FS * 3 / 2).any(|i| s.sample(i * CPU_HZ / FS) != (0.0, 0.0)));
     }
 
     #[test]
@@ -696,7 +784,37 @@ mod tests {
         for _ in 0..fade {
             s.sample(next());
         }
-        assert!((0..FS).all(|_| s.sample(next()) == 0.0));
+        assert!((0..FS).all(|_| s.sample(next()) == (0.0, 0.0)));
         assert!(!s.busy(), "what was to come is dropped");
+    }
+
+    #[test]
+    fn the_head_is_heard_along_the_line() {
+        // A line of 64 graphics columns of seven pins at the left of the
+        // line, then at the right, printed left to right (ESC U 1).
+        let line = |at_column: usize| {
+            let mut d = b"\x1bU\x01".to_vec();
+            d.extend(std::iter::repeat_n(b' ', at_column));
+            d.extend(b"\x1bK\x40\x00");
+            d.extend([0x7f; 64]);
+            d.extend(b"\r");
+            d
+        };
+        let level = |out: &[(f32, f32)]| {
+            let (l, r): (Vec<f32>, Vec<f32>) = out.iter().copied().unzip();
+            (rms(&l), rms(&r))
+        };
+        let (out, _) = play_stereo(&line(0), 1.0, 1.0, 1.0);
+        let (l, r) = level(&out);
+        assert!(l > 3.0 * r, "on the left: {l} {r}");
+        let (out, _) = play_stereo(&line(70), 1.0, 1.0, 1.0);
+        let (l, r) = level(&out);
+        assert!(r > 3.0 * l, "on the right: {l} {r}");
+        // At the default width, still on the right, but less so.
+        let (out, _) = play_stereo(&line(70), 1.0, WIDTH, 1.0);
+        let (l2, r2) = level(&out);
+        assert!(r2 > 1.2 * l2 && r2 / l2 < r / l, "{l2} {r2}");
+        // At width 0, in the middle.
+        play(&line(70), 1.0, 1.0);
     }
 }

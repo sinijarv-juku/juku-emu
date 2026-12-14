@@ -920,10 +920,10 @@ impl Fx800 {
         let until = print + cycles(end - start, speed);
 
         if travel > at {
-            self.sound(Event::Carriage { at, until: travel, step: cycles(CARRIAGE_STEP, DRAFT_SPEED) });
-            self.sound(Event::Stop { at: travel });
+            self.sound(Event::Carriage { at, until: travel, step: cycles(CARRIAGE_STEP, DRAFT_SPEED), from, to: start });
+            self.sound(Event::Stop { at: travel, x: start });
         }
-        self.sound(Event::Carriage { at: print, until, step: cycles(CARRIAGE_STEP, speed) });
+        self.sound(Event::Carriage { at: print, until, step: cycles(CARRIAGE_STEP, speed), from: start, to: end });
         let mut i = lo;
         while i < hi {
             let x = self.sheet.strikes[i].x;
@@ -932,9 +932,9 @@ impl Fx800 {
                 pins += self.sheet.strikes[i].pins.count_ones();
                 i += 1;
             }
-            self.sound(Event::Strike { at: print + cycles(x - start, speed), pins: pins.min(255) as u8 });
+            self.sound(Event::Strike { at: print + cycles(x - start, speed), pins: pins.min(255) as u8, x });
         }
-        self.sound(Event::Stop { at: until });
+        self.sound(Event::Stop { at: until, x: end });
 
         let (y, loaded, first, last) = (self.y, self.loaded, lo as u32, hi as u32);
         self.motions.push(Motion::Pass { loaded, y, from, start, end, at, print, until, first, last });

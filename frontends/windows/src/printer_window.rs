@@ -22,19 +22,18 @@ use std::rc::Rc;
 use juku::Machine;
 use juku::keyboard::drawing::draw_into;
 use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WIDTH};
-use juku::printer::{PIN_PITCH, Sheet, Strike, Y_PER_INCH, export, render};
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use juku::printer::{Sheet, export, render};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_UNKNOWN, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_FILL_MODE_ALTERNATE, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Bitmap, ID2D1DeviceContext, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BITMAP_PROPERTIES,
+    D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, ID2D1Bitmap, ID2D1DeviceContext,
+    D2D1_ELLIPSE, ID2D1Geometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD};
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, ClientToScreen, EndPaint, GetMonitorInfoW, GetSysColor, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     PAINTSTRUCT, SYS_COLOR_INDEX, ScreenToClient,
@@ -45,12 +44,12 @@ use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::disks::Alert;
 use crate::emu_window;
 use crate::file_dialogs::{self, Filter};
-use crate::keyboard_picture::{Graphics, color, rect, replay};
+use crate::keyboard_picture::{Graphics, Surface, color, rect, replay};
 use crate::settings::{self, PRINTER_NEWEST_FIRST, SECTION_PRINTER_WINDOW};
 use crate::strings::localized;
 use crate::theme;
@@ -69,6 +68,9 @@ const LABEL: f32 = 18.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
 const MIN_CLIENT: (f32, f32) = (300.0 + SIDEBAR + 1.0, 400.0);
+/// The strip along the column's right edge where its scroll bar takes the
+/// mouse, wider than the bar.
+const BAR_STRIP: f32 = 14.0;
 /// The printer at the top of the column, its picture's height, and the row
 /// under it with the pages' order.
 const PRINTER_TILE: f32 = 64.0;
@@ -87,6 +89,23 @@ const MAX_ZOOM: f32 = 6.0;
 /// How often the pages printed are taken from the core, whether the window
 /// is open or not.
 const COLLECT_SECONDS: f64 = 0.25;
+
+/// The most frames a second the window draws, every few of the display's
+/// refreshes, evenly. The head crosses the sheet at 20 inches a second, a
+/// third of an inch in a 60th of a second, so it moves in jumps at lower
+/// rates. The graphics driver may limit the frames a second a program
+/// presents, below the display's rate (NVIDIA's Max Frame Rate, for one),
+/// and presenting more often then makes each `Present` (or an
+/// `ID2D1HwndRenderTarget`'s `EndDraw`) wait for the limit, up to 7 ms,
+/// holding up the main loop and the machine with it. So when presenting
+/// waits (`WAITED`) three times running, the window draws a refresh less
+/// often (`PrinterWindow::slower`): with a limit of 120 on a 240 Hz
+/// display, every third refresh, 80 frames a second.
+const FRAME_RATE: f64 = 120.0;
+
+/// A present that took longer than this, in seconds, waited for the
+/// driver; one that does not wait takes about 0.1 ms.
+const WAITED: f64 = 0.001;
 
 /// The pictures' resolutions: the column's, a page shown's (round dots up
 /// to about 2× on a 96-DPI screen) and PNG export's.
@@ -207,7 +226,20 @@ struct Layout {
 struct PrinterWindow {
     hwnd: HWND,
     graphics: Graphics,
-    target: Option<ID2D1HwndRenderTarget>,
+    surface: Option<Surface>,
+    /// The draws' pace (FRAME_RATE): the display's refresh period, from the
+    /// emulator window's ticks, and when the window was last drawn. A draw
+    /// asked for sooner, or when the surface cannot take a frame, waits for
+    /// a later tick (`waiting`), except the one after the window is sized
+    /// (`sized`), which comes at once. `slower` is the refreshes added
+    /// between draws after `Present` waited three times running
+    /// (`waited`): the swap chain takes frames still more slowly.
+    refresh: f64,
+    drawn_at: f64,
+    waiting: bool,
+    sized: bool,
+    slower: u32,
+    waited: u32,
     state: State,
     /// The sheet the picture is of, and its strikes drawn into it.
     sheet: Option<u32>,
@@ -223,6 +255,11 @@ struct PrinterWindow {
     shown: (i32, i32),
     /// The printer's picture, drawn into again at each draw.
     picture: Vec<u8>,
+    /// The picture's back layer as a bitmap of the target, and the size in
+    /// pixels it was drawn for: it changes only with the view's size, and
+    /// replaying it, the paper separator's ribs with their gradients, takes
+    /// longer than the rest of a draw.
+    behind: Option<((u32, u32), ID2D1Bitmap)>,
     /// The pages selected, by their ids, and the one last clicked,
     /// where a Shift-click's range starts.
     selected: Vec<usize>,
@@ -234,8 +271,12 @@ struct PrinterWindow {
     /// The fit and the zoom of the page last shown, which the next one
     /// shown takes, as the Mac's viewer keeps its magnification.
     last_view: (Fit, f32),
-    /// How far the column of pages is scrolled, in pixels.
+    /// How far the column of pages is scrolled, in pixels; whether the
+    /// pointer is over its bar, and a drag of the bar: the pointer's y
+    /// where it began, and the scroll then.
     scroll: f32,
+    bar_hover: bool,
+    bar_drag: Option<(f32, f32)>,
     hover: Option<Button>,
     pressed: Option<Button>,
     tracking: bool,
@@ -289,8 +330,8 @@ pub fn toggle(owner: HWND) {
 
 /// Takes the pages the core has printed, a few times a second, and follows
 /// the printer while the window is shown. Called on each tick of the
-/// emulator window, with its machine.
-pub fn follow(machine: &mut Machine) {
+/// emulator window, with its machine and the display's refresh period.
+pub fn follow(machine: &mut Machine, refresh: f64) {
     let now = emu_window::now();
 
     if PRINTED.with_borrow(|p| now - p.collected_at >= COLLECT_SECONDS) {
@@ -298,6 +339,8 @@ pub fn follow(machine: &mut Machine) {
     }
 
     with_window(|w| {
+        w.refresh = refresh;
+
         if unsafe { IsWindowVisible(w.hwnd) }.as_bool() {
             w.poll(machine);
         }
@@ -373,7 +416,13 @@ fn create(owner: HWND) -> Option<HWND> {
     let window = PrinterWindow {
         hwnd,
         graphics,
-        target: None,
+        surface: None,
+        refresh: 0.0,
+        drawn_at: f64::NEG_INFINITY,
+        waiting: false,
+        sized: false,
+        slower: 0,
+        waited: 0,
         state: State::default(),
         sheet: None,
         drawn: 0,
@@ -384,12 +433,15 @@ fn create(owner: HWND) -> Option<HWND> {
         bitmap: None,
         shown: (0, 0),
         picture: Vec::new(),
+        behind: None,
         selected: Vec::new(),
         anchor: None,
         viewing: None,
         pan: None,
         last_view: (Fit::Width, 1.0),
         scroll: 0.0,
+        bar_hover: false,
+        bar_drag: None,
         hover: None,
         pressed: None,
         tracking: false,
@@ -499,48 +551,10 @@ fn draw_bitmap(target: &ID2D1RenderTarget, bitmap: &ID2D1Bitmap, dest: D2D_RECT_
     }
 }
 
-/// A render target for `hwnd` in pixels, which presents at once, so that
-/// drawing never waits for the display and holds up the main loop.
-fn render_target(graphics: &Graphics, hwnd: HWND) -> windows::core::Result<ID2D1HwndRenderTarget> {
-    let mut r = RECT::default();
-    let _ = unsafe { GetClientRect(hwnd, &mut r) };
-    let properties = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_UNKNOWN, alphaMode: D2D1_ALPHA_MODE_UNKNOWN },
-        dpiX: 96.0,
-        dpiY: 96.0,
-        usage: D2D1_RENDER_TARGET_USAGE_NONE,
-        minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-    };
-    let hwnd_properties = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-        hwnd,
-        pixelSize: D2D_SIZE_U { width: r.right.max(1) as u32, height: r.bottom.max(1) as u32 },
-        presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    };
-    let target = unsafe { graphics.d2d.CreateHwndRenderTarget(&properties, &hwnd_properties)? };
-
-    unsafe {
-        target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    }
-
-    Ok(target)
-}
-
 fn client(hwnd: HWND) -> (f32, f32) {
     let mut r = RECT::default();
     let _ = unsafe { GetClientRect(hwnd, &mut r) };
     (r.right as f32, r.bottom as f32)
-}
-
-/// The rows of a picture at `dpi`, `height` rows high, that `strikes` mark.
-fn rows(strikes: &[Strike], dpi: u32, height: usize) -> Option<(usize, usize)> {
-    let top = strikes.iter().map(|s| s.y).min()?;
-    let bottom = strikes.iter().map(|s| s.y + 8 * PIN_PITCH).max()?;
-    let reach = (render::DOT * dpi as f32 / 2.0).ceil() as i64 + 2;
-    let row = |y: i32| y as i64 * dpi as i64 / Y_PER_INCH as i64;
-    let clamp = |r: i64| r.clamp(0, height as i64) as usize;
-    Some((clamp(row(top) - reach), clamp(row(bottom) + reach + 1)))
 }
 
 impl PrinterWindow {
@@ -612,9 +626,10 @@ impl PrinterWindow {
         if state.strikes > self.drawn {
             let new = &sheet.strikes[self.drawn..state.strikes];
             let (w, h) = self.size;
-            render::draw(new, dpi, &mut self.pixels, w, h);
+            let rows = render::draw(new, dpi, &mut self.pixels, w, h);
 
-            if let Some((from, to)) = rows(new, dpi, h) {
+            if !rows.is_empty() {
+                let (from, to) = (rows.start, rows.end);
                 self.dirty = Some(self.dirty.map_or((from, to), |(f, t)| (f.min(from), t.max(to))));
             }
 
@@ -627,9 +642,23 @@ impl PrinterWindow {
         let moving = (head_x, head_y) != self.shown;
         self.shown = (head_x, head_y);
 
-        if changed || moving {
+        if (changed || moving || self.waiting) && self.due() {
             self.invalidate();
+        } else if changed || moving {
+            self.waiting = true;
         }
+    }
+
+    /// Whether the window may draw again: FRAME_RATE's interval, as a
+    /// whole number of the display's refreshes, has passed since it last
+    /// drew, give or take half a refresh for the ticks' jitter.
+    fn due(&self) -> bool {
+        if self.refresh <= 0.0 {
+            return true;
+        }
+
+        let refreshes = (1.0 / (FRAME_RATE * self.refresh)).round().max(1.0) + self.slower as f64;
+        emu_window::now() - self.drawn_at >= (refreshes - 0.5) * self.refresh
     }
 
     // ---- The pages --------------------------------------------------------------
@@ -689,6 +718,65 @@ impl PrinterWindow {
         let height = self.pages_top() + count * (s(THUMB_HEIGHT) + s(LABEL) + s(THUMB_GAP));
         let list = self.layout().list;
         (height - (list.bottom - list.top)).max(0.0)
+    }
+
+    /// The column's scroll bar while the column is longer than its place:
+    /// the strip along its right edge that takes the mouse, and the bar in
+    /// it, as long as the part shown is of all of it.
+    fn scroll_bar(&self) -> Option<(D2D_RECT_F, D2D_RECT_F)> {
+        let max = self.max_scroll();
+
+        if max <= 0.0 {
+            return None;
+        }
+
+        let s = |dips: f32| self.s(dips);
+        let list = self.layout().list;
+        let height = list.bottom - list.top;
+        let length = (height * height / (height + max)).max(s(24.0));
+        let top = list.top + (height - length) * self.scroll / max;
+        let strip = D2D_RECT_F { left: list.right - s(BAR_STRIP), ..list };
+        Some((strip, D2D_RECT_F { top, bottom: top + length, ..strip }))
+    }
+
+    /// A press on the scroll bar's strip: on the bar, a drag moves it; above
+    /// or below it, the column scrolls by its height that way.
+    fn press_bar(&mut self, x: f32, y: f32) -> bool {
+        let Some((strip, bar)) = self.scroll_bar() else {
+            return false;
+        };
+
+        if !contains(&strip, x, y) {
+            return false;
+        }
+
+        if y < bar.top || y > bar.bottom {
+            let page = strip.bottom - strip.top;
+            self.scroll_by(if y < bar.top { -page } else { page });
+        }
+
+        self.bar_drag = Some((y, self.scroll));
+        let _ = unsafe { SetCapture(self.hwnd) };
+        self.invalidate();
+        true
+    }
+
+    /// Moves the scroll bar with the mouse; false if no drag goes on.
+    fn drag_bar(&mut self, y: f32) -> bool {
+        let Some((start, scroll)) = self.bar_drag else {
+            return false;
+        };
+
+        if let Some((strip, bar)) = self.scroll_bar() {
+            let travel = (strip.bottom - strip.top) - (bar.bottom - bar.top);
+
+            if travel > 0.0 {
+                let to = scroll + (y - start) * self.max_scroll() / travel;
+                self.scroll_by(to - self.scroll);
+            }
+        }
+
+        true
     }
 
     fn scroll_by(&mut self, delta: f32) {
@@ -1039,15 +1127,17 @@ impl PrinterWindow {
         };
         let transform = Matrix3x2::scale(scale, scale);
 
-        unsafe { target.PushAxisAlignedClip(&view, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-        let length = draw_into(&mut self.picture, |out| drawing::picture(&scene, BEHIND, out));
-        let mut drawn = replay(&self.graphics, target, &self.picture[..length], view, &transform, &|_| None);
-
-        // The sheet, white where nothing is printed yet.
-        let r = drawing::paper(&scene);
-        let paper = rect(r.x, r.y, r.w, r.h);
+        let size = ((view.right - view.left).ceil() as u32, (view.bottom - view.top).ceil() as u32);
+        let behind = self.behind_layer(target, &scene, &transform, size)?;
+        let paper = drawing::paper(&scene);
+        let paper = rect(paper.x, paper.y, paper.w, paper.h);
 
         unsafe {
+            target.PushAxisAlignedClip(&view, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            let at = rect(view.left, view.top, size.0 as f32, size.1 as f32);
+            target.DrawBitmap(&behind, Some(&at), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+
+            // The sheet, white where nothing is printed yet.
             target.SetTransform(&transform);
             brush.SetColor(&color(0xFFFFFFFF));
             target.FillRectangle(&paper, brush);
@@ -1059,13 +1149,37 @@ impl PrinterWindow {
             target.SetTransform(&Matrix3x2::identity());
         }
 
-        if drawn.is_ok() {
-            let length = draw_into(&mut self.picture, |out| drawing::picture(&scene, FRONT, out));
-            drawn = replay(&self.graphics, target, &self.picture[..length], view, &transform, &|_| None);
-        }
-
+        let length = draw_into(&mut self.picture, |out| drawing::picture(&scene, FRONT, out));
+        let drawn = replay(&self.graphics, target, &self.picture[..length], view, &transform, &|_| None);
         unsafe { target.PopAxisAlignedClip() };
         drawn
+    }
+
+    /// The picture's back layer for a view `size` pixels large, drawn into
+    /// a bitmap of the target the first time, and again only when the size
+    /// changes.
+    fn behind_layer(&mut self, target: &ID2D1RenderTarget, scene: &Scene, transform: &Matrix3x2, size: (u32, u32)) -> windows::core::Result<ID2D1Bitmap> {
+        if let Some((drawn_for, bitmap)) = &self.behind
+            && *drawn_for == size
+        {
+            return Ok(bitmap.clone());
+        }
+
+        self.behind = None;
+        let length = draw_into(&mut self.picture, |out| drawing::picture(scene, BEHIND, out));
+        let (w, h) = (size.0.max(1), size.1.max(1));
+
+        unsafe {
+            let layer = target.CreateCompatibleRenderTarget(None, Some(&D2D_SIZE_U { width: w, height: h }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
+            layer.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            layer.BeginDraw();
+            let drawn = replay(&self.graphics, &layer, &self.picture[..length], rect(0.0, 0.0, w as f32, h as f32), transform, &|_| None);
+            layer.EndDraw(None, None)?;
+            drawn?;
+            let bitmap = layer.GetBitmap()?;
+            self.behind = Some((size, bitmap.clone()));
+            Ok(bitmap)
+        }
     }
 
     /// The pages' pictures as bitmaps of the target, made as they are
@@ -1138,16 +1252,15 @@ impl PrinterWindow {
             label.draw(target, brush, ((r.left + r.right - label.width) / 2.0).round(), r.bottom + s(4.0));
         }
 
-        // Where the column is scrolled to, while it is longer than its place.
-        let max = self.max_scroll();
-
-        if max > 0.0 {
-            let height = list.bottom - list.top;
-            let bar = (height * height / (height + max)).max(s(24.0));
-            let top = list.top + (height - bar) * self.scroll / max;
+        // Where the column is scrolled to, while it is longer than its place:
+        // wider and darker under the pointer and while dragged.
+        if let Some((_, bar)) = self.scroll_bar() {
+            let active = self.bar_hover || self.bar_drag.is_some();
+            let width = if active { s(8.0) } else { s(4.0) };
             unsafe {
-                brush.SetColor(&ui_color(text, 0.3));
-                target.FillRoundedRectangle(&rounded(rect(list.right - s(7.0), top + s(2.0), s(4.0), bar - s(4.0)), s(2.0)), brush);
+                brush.SetColor(&ui_color(text, if active { 0.5 } else { 0.3 }));
+                let r = rect(list.right - s(3.0) - width, bar.top + s(2.0), width, bar.bottom - bar.top - s(4.0));
+                target.FillRoundedRectangle(&rounded(r, width / 2.0), brush);
             }
         }
 
@@ -1155,14 +1268,16 @@ impl PrinterWindow {
         Ok(())
     }
 
-    /// The printer at the top of the column: a small printer on a tile,
-    /// on the accent color while it is shown.
+    /// The printer at the top of the column: the printer's symbol on a
+    /// tile, on the accent color while it is shown.
     fn draw_printer_tile(&self, target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, accent: D2D1_COLOR_F) -> windows::core::Result<()> {
         let s = |dips: f32| self.s(dips);
         let text = theme::text_color();
         let r = self.printer_rect();
         let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
-        let line = s(1.5).max(1.0);
+        // A rectangle in DIPs from the tile's middle.
+        let at = |x: f32, y: f32, w: f32, h: f32| rect(cx + s(x), cy + s(y), s(w), s(h));
+        let line = s(2.0);
 
         unsafe {
             if self.viewing.is_none() {
@@ -1172,13 +1287,21 @@ impl PrinterWindow {
 
             brush.SetColor(&ui_color(text, 0.12));
             target.FillRoundedRectangle(&rounded(r, s(4.0)), brush);
-            // The paper going in, the printer's body, and the paper coming out.
+            // The Mac's symbol, SF Symbols' printer at 28 points, measured
+            // off the Mac's tile: the paper going in, the body with its
+            // light, and the paper coming out, solid, with two lines cut
+            // out of it.
             brush.SetColor(&ui_color(text, 0.85));
-            target.DrawRectangle(&rect(cx - s(9.0), cy - s(15.0), s(18.0), s(9.0)), brush, line, None);
-            target.DrawRoundedRectangle(&rounded(rect(cx - s(16.0), cy - s(6.0), s(32.0), s(15.0)), s(3.0)), brush, line, None);
-            target.FillRectangle(&rect(cx - s(9.0), cy + s(4.0), s(18.0), s(11.0)), brush);
-            brush.SetColor(&ui_color(theme::window_color(), 1.0));
-            target.FillRectangle(&rect(cx - s(9.0) + line, cy + s(4.0) + line, s(18.0) - 2.0 * line, s(11.0) - 2.0 * line), brush);
+            target.DrawRoundedRectangle(&rounded(at(-8.6, -12.1, 17.2, 4.2), s(1.5)), brush, line, None);
+            target.DrawRoundedRectangle(&rounded(at(-14.8, -7.9, 29.6, 19.5), s(3.5)), brush, line, None);
+            let light = D2D1_ELLIPSE { point: Vector2 { X: cx + s(7.7), Y: cy - s(4.0) }, radiusX: s(1.4), radiusY: s(1.4) };
+            target.FillEllipse(&light, brush);
+            let d2d = &self.graphics.d2d;
+            let shape = |r: D2D_RECT_F, radius: f32| -> windows::core::Result<Option<ID2D1Geometry>> {
+                Ok(Some(d2d.CreateRoundedRectangleGeometry(&rounded(r, radius))?.cast()?))
+            };
+            let paper = [shape(at(-9.85, -0.2, 19.7, 15.2), s(1.5))?, shape(at(-5.3, 3.55, 10.6, 1.7), s(0.85))?, shape(at(-5.3, 9.15, 10.6, 1.7), s(0.85))?];
+            target.FillGeometry(&d2d.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &paper)?, brush, None);
         }
 
         let label = self.graphics.text(localized("Printer"), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, r.right - r.left + s(40.0))?;
@@ -1359,22 +1482,33 @@ impl PrinterWindow {
     }
 
     fn draw(&mut self) -> windows::core::Result<()> {
-        let hwnd_target = match &self.target {
-            Some(target) => target.clone(),
-            None => {
-                let target = render_target(&self.graphics, self.hwnd)?;
-                self.target = Some(target.clone());
-                self.bitmap = None;
-                self.thumbnails.clear();
+        if self.surface.is_none() {
+            let (w, h) = client(self.hwnd);
+            self.surface = Some(Surface::new(&self.graphics, self.hwnd, w as u32, h as u32)?);
+            // The bitmaps were the last device's.
+            self.bitmap = None;
+            self.behind = None;
+            self.thumbnails.clear();
 
-                if let Some(v) = &mut self.viewing {
-                    v.bitmap = None;
-                }
-
-                target
+            if let Some(v) = &mut self.viewing {
+                v.bitmap = None;
             }
+        }
+
+        let Some(surface) = &self.surface else {
+            return Ok(());
         };
-        let target: &ID2D1RenderTarget = &hwnd_target;
+        let sized = std::mem::take(&mut self.sized);
+        self.waiting = !(sized || self.due()) || !surface.ready();
+
+        if self.waiting {
+            return Ok(());
+        }
+
+        self.drawn_at = emu_window::now();
+
+        let context = surface.context.clone();
+        let target: &ID2D1RenderTarget = &context;
         self.update_bitmap(target)?;
         let layout = self.layout();
 
@@ -1390,10 +1524,25 @@ impl PrinterWindow {
             target.FillRectangle(&layout.separator, &brush);
             drawn = drawn.and_then(|()| self.draw_pages(target, &brush, layout.list));
             drawn = drawn.and_then(|()| self.draw_buttons(target, &brush, &layout));
-            let ended = target.EndDraw(None, None);
+            let mut ended = target.EndDraw(None, None);
 
-            if ended.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
-                self.target = None;
+            if let Some(surface) = &self.surface {
+                let start = emu_window::now();
+                ended = ended.and(surface.present());
+                // The draws after a size change come as fast as they are
+                // asked for, and may wait.
+                let waited = emu_window::now() - start > WAITED && !sized;
+                self.waited = if waited { self.waited + 1 } else { 0 };
+
+                if self.waited == 3 && self.slower < 8 {
+                    self.slower += 1;
+                    self.waited = 0;
+                    crate::log!("the Printer window draws every {} refreshes more", self.slower);
+                }
+            }
+
+            if ended.as_ref().is_err_and(Surface::lost) {
+                self.surface = None;
                 self.invalidate();
                 return Ok(());
             }
@@ -1404,9 +1553,10 @@ impl PrinterWindow {
 
     fn resized(&mut self) {
         let (w, h) = client(self.hwnd);
+        self.sized = true;
 
-        if let Some(target) = &self.target {
-            let _ = unsafe { target.Resize(&D2D_SIZE_U { width: w as u32, height: h as u32 }) };
+        if self.surface.as_ref().is_some_and(|s| s.resize(w as u32, h as u32).is_err()) {
+            self.surface = None;
         }
 
         self.scroll = self.scroll.min(self.max_scroll());
@@ -1424,16 +1574,23 @@ impl PrinterWindow {
         }
 
         let hover = self.button_at(x, y);
+        let bar_hover = self.scroll_bar().is_some_and(|(strip, _)| contains(&strip, x, y));
 
-        if hover != self.hover {
+        if hover != self.hover || bar_hover != self.bar_hover {
             self.hover = hover;
+            self.bar_hover = bar_hover;
             self.invalidate();
         }
     }
 
-    /// A press: a button is held until the mouse is let go; in the column,
-    /// it selects pages (`click_page`); on a page shown, a drag moves it.
+    /// A press: a button is held until the mouse is let go; on the column's
+    /// scroll bar, it scrolls (`press_bar`); elsewhere in the column, it
+    /// selects pages (`click_page`); on a page shown, a drag moves it.
     fn mouse_down(&mut self, x: f32, y: f32, keys: u32) {
+        if self.press_bar(x, y) {
+            return;
+        }
+
         if let Some(button) = self.button_at(x, y) {
             self.pressed = Some(button);
             self.hover = Some(button);
@@ -1470,7 +1627,8 @@ impl PrinterWindow {
 
     /// A button is clicked when the mouse is let go over it.
     fn mouse_up(&mut self, x: f32, y: f32) -> Option<Action> {
-        if self.pan.take().is_some() {
+        if self.pan.take().is_some() || self.bar_drag.take().is_some() {
+            self.invalidate();
             let _ = unsafe { ReleaseCapture() };
             return None;
         }
@@ -1692,7 +1850,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_MOUSEMOVE => {
             let (x, y) = mouse_position(lparam);
             with_window(|w| {
-                if !w.drag_page() {
+                if !w.drag_page() && !w.drag_bar(y) {
                     w.mouse_move(x, y);
                 }
             });
@@ -1701,7 +1859,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             with_window(|w| {
                 w.tracking = false;
 
-                if w.hover.take().is_some() {
+                if w.hover.take().is_some() | std::mem::take(&mut w.bar_hover) {
                     w.invalidate();
                 }
             });
@@ -1757,7 +1915,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             with_window(|w| {
                 w.pan = None;
 
-                if w.pressed.take().is_some() {
+                if w.pressed.take().is_some() | w.bar_drag.take().is_some() {
                     w.invalidate();
                 }
             });

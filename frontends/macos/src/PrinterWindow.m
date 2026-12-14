@@ -86,6 +86,12 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 
 @end
 
+// The sheet's picture is kept in bands of this many rows, each an image of
+// its own: new strikes make only their bands' images again, and Core
+// Animation, which keeps an image's texture while the image is the same,
+// copies only those to the GPU.
+static const size_t kBandRows = 64;
+
 // The printer seen from the front, with the sheet coming up out of it and
 // the top of the head moving along the line. The printer is the core's
 // picture (core/src/printer/drawing.rs), replayed in two layers with the
@@ -107,10 +113,14 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     uint32_t _dpi;
     size_t _width, _height;
     NSMutableData *_pixels;
-    CGImageRef _image;          // the picture, made again when it changed
-    BOOL _stale;
+    NSMutableArray *_bands;     // the picture's bands as CGImages, NSNull where to be made again
     JukuPrinterState _shown;    // the head's place as last drawn
     NSMutableData *_picture;    // reused between draws
+    // The picture's back layer, drawn for one size of the view in pixels:
+    // it changes only with the size, and replaying it, the paper
+    // separator's ribs with their gradients, takes longer than the rest.
+    CGImageRef _behind;
+    NSSize _behindSize;
 }
 
 - (instancetype)initWithMachine:(JukuMachine *)machine
@@ -120,6 +130,7 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     if (self) {
         _machine = machine;
         _sheet = UINT32_MAX;
+        _bands = [NSMutableArray array];
         _picture = [NSMutableData dataWithLength:16384];
         [self setClipsToBounds:YES];
     }
@@ -129,7 +140,7 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 
 - (void)dealloc
 {
-    CGImageRelease(_image);
+    CGImageRelease(_behind);
 }
 
 - (BOOL)isFlipped
@@ -137,6 +148,10 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     return YES;
 }
 
+// At most 120 frames a second, on a display that shows more: the head
+// crosses the sheet at 20 inches a second, a third of an inch in a 60th of
+// a second, so it moves in jumps at lower rates, and drawing more often
+// costs the main thread, which runs the machine, for little to see.
 - (void)viewDidMoveToWindow
 {
     [_displayLink invalidate];
@@ -144,6 +159,7 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
 
     if ([self window]) {
         _displayLink = [self displayLinkWithTarget:self selector:@selector(displayLinkFired:)];
+        [_displayLink setPreferredFrameRateRange:CAFrameRateRangeMake(30, 120, 120)];
         [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
 }
@@ -180,6 +196,8 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     // The sheet at the screen's resolution: pixels to an inch.
     uint32_t dpi = (uint32_t)MAX(30, round(25.4 * [self scale] * [[self window] backingScaleFactor]));
 
+    BOOL changed = NO;
+
     if (_state.sheet != _sheet || dpi != _dpi) {
         _sheet = _state.sheet;
         _dpi = dpi;
@@ -187,27 +205,82 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
         _height = (size_t)round(_state.height * dpi / kSheetY);
         _pixels = [NSMutableData dataWithLength:_width * _height];
         memset([_pixels mutableBytes], 255, _width * _height);
+        [_bands removeAllObjects];
+
+        for (size_t row = 0; row < _height; row += kBandRows) {
+            [_bands addObject:[NSNull null]];
+        }
+
         _drawn = 0;
-        _stale = YES;
+        changed = YES;
     }
 
     if (_state.strikes > _drawn) {
-        juku_printer_draw(_machine, _drawn, _dpi, [_pixels mutableBytes], _width, _height);
+        size_t rows[2];
+        juku_printer_draw(_machine, _drawn, _dpi, [_pixels mutableBytes], _width, _height, rows);
         _drawn = _state.strikes;
-        _stale = YES;
+
+        for (size_t band = rows[0] / kBandRows; band * kBandRows < rows[1]; band++) {
+            _bands[band] = [NSNull null];
+            changed = YES;
+        }
     }
 
     BOOL moving = _state.head_x != _shown.head_x || _state.head_y != _shown.head_y;
     _shown = _state;
 
-    if (_stale) {
-        CGImageRelease(_image);
-        _image = greyImage(_pixels, _width, _height);
-        _stale = NO;
-        [self setNeedsDisplay:YES];
-    } else if (moving) {
+    if (changed || moving) {
         [self setNeedsDisplay:YES];
     }
+}
+
+// A band of the sheet's picture, made again after strikes changed it.
+- (CGImageRef)band:(size_t)band
+{
+    if (_bands[band] == [NSNull null]) {
+        size_t top = band * kBandRows, rows = MIN(kBandRows, _height - top);
+        NSData *pixels = [NSData dataWithBytes:(const uint8_t *)[_pixels bytes] + top * _width length:rows * _width];
+        _bands[band] = CFBridgingRelease(greyImage(pixels, _width, rows));
+    }
+
+    return (__bridge CGImageRef)_bands[band];
+}
+
+// The back layer at the view's size in pixels, drawn the first time and
+// again only when the size changes, in the window's color space.
+- (CGImageRef)behindLayer:(const JukuPrinterScene *)scene
+{
+    CGFloat backing = [[self window] backingScaleFactor] ?: 1;
+    NSSize size = NSMakeSize(ceil(NSWidth([self bounds]) * backing), ceil(NSHeight([self bounds]) * backing));
+
+    if (_behind && NSEqualSizes(size, _behindSize)) {
+        return _behind;
+    }
+
+    CGImageRelease(_behind);
+    _behind = NULL;
+    _behindSize = size;
+    CGColorSpaceRef space = [[[self window] colorSpace] CGColorSpace];
+    CGColorSpaceRef sRGB = space ? NULL : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)size.width, (size_t)size.height, 8, 0, space ?: sRGB,
+                                                (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(sRGB);
+
+    if (!bitmap) {
+        return NULL;
+    }
+
+    // Flipped, in drawing units, as -drawRect: draws.
+    CGFloat scale = [self scale];
+    CGContextTranslateCTM(bitmap, 0, size.height);
+    CGContextScaleCTM(bitmap, backing * scale, -backing * scale);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:bitmap flipped:YES]];
+    [self drawLayer:JukuPrinterBehind scene:scene];
+    [NSGraphicsContext restoreGraphicsState];
+    _behind = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return _behind;
 }
 
 // One layer of the picture, in drawing units.
@@ -232,9 +305,28 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     CGContextRef cg = [[NSGraphicsContext currentContext] CGContext];
     JukuPrinterScene scene = [self scene];
     CGFloat scale = [self scale];
+    NSRect bounds = [self bounds];
+    CGImageRef behind = [self behindLayer:&scene];
+
+    if (behind) {
+        // Pixel for pixel; a flipped view, so the image is drawn upright.
+        CGContextSaveGState(cg);
+        CGContextTranslateCTM(cg, 0, NSHeight(bounds));
+        CGContextScaleCTM(cg, 1, -1);
+        CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
+        CGFloat backing = [[self window] backingScaleFactor] ?: 1;
+        CGContextDrawImage(cg, CGRectMake(0, NSHeight(bounds) - _behindSize.height / backing, _behindSize.width / backing,
+                                          _behindSize.height / backing),
+                           behind);
+        CGContextRestoreGState(cg);
+    }
+
     CGContextSaveGState(cg);
     CGContextScaleCTM(cg, scale, scale);
-    [self drawLayer:JukuPrinterBehind scene:&scene];
+
+    if (!behind) {
+        [self drawLayer:JukuPrinterBehind scene:&scene];
+    }
 
     // The sheet, white where nothing is printed yet.
     float r[4];
@@ -243,16 +335,31 @@ static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
     CGContextSetFillColorWithColor(cg, [[NSColor whiteColor] CGColor]);
     CGContextFillRect(cg, paper);
 
-    if (_image) {
+    // The bands in view. Their edges are not smoothed, so that two bands
+    // meet on a pixel's edge, with neither a gap nor an overlap between
+    // them.
+    CGFloat row = CGRectGetHeight(paper) / MAX(_height, 1);
+    CGContextSaveGState(cg);
+    CGContextSetShouldAntialias(cg, false);
+    CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+
+    for (size_t band = 0; band < [_bands count]; band++) {
+        CGFloat top = CGRectGetMinY(paper) + band * kBandRows * row;
+        CGFloat bottom = CGRectGetMinY(paper) + MIN((band + 1) * kBandRows, _height) * row;
+
+        if (bottom <= 0 || top >= scene.height) {
+            continue;
+        }
+
         // A flipped view: the image is drawn upright.
         CGContextSaveGState(cg);
-        CGContextTranslateCTM(cg, CGRectGetMinX(paper), CGRectGetMaxY(paper));
+        CGContextTranslateCTM(cg, CGRectGetMinX(paper), bottom);
         CGContextScaleCTM(cg, 1, -1);
-        CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
-        CGContextDrawImage(cg, CGRectMake(0, 0, CGRectGetWidth(paper), CGRectGetHeight(paper)), _image);
+        CGContextDrawImage(cg, CGRectMake(0, 0, CGRectGetWidth(paper), bottom - top), [self band:band]);
         CGContextRestoreGState(cg);
     }
 
+    CGContextRestoreGState(cg);
     [self drawLayer:JukuPrinterFront scene:&scene];
     CGContextRestoreGState(cg);
 }

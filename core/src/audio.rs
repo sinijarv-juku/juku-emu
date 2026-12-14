@@ -10,8 +10,8 @@
 //! the audio thread never touches the machine. The ring holds stereo frames:
 //! the speaker is in the middle, and the floppy drives' sounds
 //! ([`DriveSounds`]), mixed in after the speaker's filters, are panned to
-//! where each drive was. The printer's ([`PrinterSounds`]) are mixed in the
-//! middle.
+//! where each drive was, and the printer's ([`PrinterSounds`]) to where its
+//! head is along the line.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -179,6 +179,10 @@ impl Speaker {
         self.printer.set_volume(volume);
     }
 
+    pub fn set_printer_width(&mut self, width: f32) {
+        self.printer.set_width(width);
+    }
+
     /// What the printer's mechanism will do, heard at its times; dropped
     /// with the sounds off or muted.
     pub fn printer_events(&mut self, events: impl IntoIterator<Item = PrinterEvent>) {
@@ -298,8 +302,8 @@ impl Speaker {
         {
             let speaker = self.lp_y * GAIN;
             let (left, right) = self.drives.sample();
-            let middle = speaker + self.printer.sample(t);
-            ring.push(middle + left, middle + right);
+            let (printer_left, printer_right) = self.printer.sample(t);
+            ring.push(speaker + left + printer_left, speaker + right + printer_right);
         }
     }
 }

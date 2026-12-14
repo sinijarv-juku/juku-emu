@@ -15,15 +15,10 @@ use juku::Machine;
 use juku::keyboard::drawing::{self, HEIGHT, KeyboardState, WIDTH};
 use juku::keyboard::layout::{KEYCAPS, Keycap, Legend};
 use juku::keyboard::{KEY_CAPS, KEY_CTRL, KEY_SHIFT};
-use windows::Win32::Foundation::{COLORREF, D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_UNKNOWN, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1HwndRenderTarget, ID2D1RenderTarget, ID2D1SolidColorBrush,
-};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush};
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -33,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::emu_window;
-use crate::keyboard_picture::{Graphics, color, fit, rect, replay, to_picture};
+use crate::keyboard_picture::{Graphics, Surface, color, fit, rect, replay, to_picture};
 use crate::keymap::{self, HostKey};
 use crate::settings::{self, KEYBOARD_TAGS, SECTION_KEYBOARD_WINDOW};
 use crate::strings::{format, localized};
@@ -89,7 +84,10 @@ struct StripLayout {
 struct KeyboardWindow {
     hwnd: HWND,
     graphics: Graphics,
-    target: Option<ID2D1HwndRenderTarget>,
+    surface: Option<Surface>,
+    /// A draw found the surface not ready for another frame: the next tick
+    /// draws again.
+    waiting: bool,
     down: [bool; KEYS],
     consw: u8,
     hover: Option<usize>,
@@ -210,7 +208,8 @@ fn create(owner: HWND) -> Option<HWND> {
     let mut window = KeyboardWindow {
         hwnd,
         graphics,
-        target: None,
+        surface: None,
+        waiting: false,
         down: [false; KEYS],
         consw: 0xFF,
         hover: None,
@@ -421,7 +420,7 @@ impl KeyboardWindow {
             changed = true;
         }
 
-        if changed {
+        if changed || self.waiting {
             self.invalidate();
         }
     }
@@ -738,42 +737,23 @@ impl KeyboardWindow {
 
     // ---- Drawing --------------------------------------------------------------------
 
-    fn render_target(&mut self) -> windows::core::Result<ID2D1HwndRenderTarget> {
-        if let Some(target) = &self.target {
-            return Ok(target.clone());
-        }
-
-        let (w, h) = self.client();
-        let properties = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_UNKNOWN, alphaMode: D2D1_ALPHA_MODE_UNKNOWN },
-            // Pixels: the window scales its sizes by its DPI itself.
-            dpiX: 96.0,
-            dpiY: 96.0,
-            usage: D2D1_RENDER_TARGET_USAGE_NONE,
-            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-        };
-        // Immediately: EndDraw must not wait for the display's refresh, which
-        // would hold up the main loop.
-        let hwnd_properties = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-            hwnd: self.hwnd,
-            pixelSize: D2D_SIZE_U { width: w as u32, height: h as u32 },
-            presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-        };
-        let target = unsafe { self.graphics.d2d.CreateHwndRenderTarget(&properties, &hwnd_properties)? };
-
-        unsafe {
-            target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        }
-
-        self.target = Some(target.clone());
-        Ok(target)
-    }
-
     fn draw(&mut self) -> windows::core::Result<()> {
-        let hwnd_target = self.render_target()?;
-        let target: &ID2D1RenderTarget = &hwnd_target;
+        if self.surface.is_none() {
+            let (w, h) = self.client();
+            self.surface = Some(Surface::new(&self.graphics, self.hwnd, w as u32, h as u32)?);
+        }
+
+        let Some(surface) = &self.surface else {
+            return Ok(());
+        };
+        self.waiting = !surface.ready();
+
+        if self.waiting {
+            return Ok(());
+        }
+
+        let context = surface.context.clone();
+        let target: &ID2D1RenderTarget = &context;
         let labeled: Vec<bool> = (0..KEYS).map(|i| self.tag_shown(i)).collect();
         let state = KeyboardState { down: &self.down, labeled: &labeled, hover: self.hover };
         let length = drawing::draw_into(&mut self.picture, |out| drawing::keyboard(&state, out));
@@ -788,10 +768,14 @@ impl KeyboardWindow {
             });
             target.PopAxisAlignedClip();
             let drawn = drawn.and_then(|()| self.draw_strip(target, &brush));
-            let ended = target.EndDraw(None, None);
+            let mut ended = target.EndDraw(None, None);
 
-            if ended.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
-                self.target = None;
+            if let Some(surface) = &self.surface {
+                ended = ended.and(surface.present());
+            }
+
+            if ended.as_ref().is_err_and(Surface::lost) {
+                self.surface = None;
                 self.invalidate();
                 return Ok(());
             }
@@ -803,8 +787,8 @@ impl KeyboardWindow {
     fn resized(&mut self) {
         let (w, h) = self.client();
 
-        if let Some(target) = &self.target {
-            let _ = unsafe { target.Resize(&D2D_SIZE_U { width: w as u32, height: h as u32 }) };
+        if self.surface.as_ref().is_some_and(|s| s.resize(w as u32, h as u32).is_err()) {
+            self.surface = None;
         }
 
         self.invalidate();

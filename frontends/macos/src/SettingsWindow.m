@@ -45,6 +45,8 @@
     NSTextField *_driveSpreadNote;
     NSButton *_printerSounds;
     NSTextField *_printerVolumeLabel;
+    NSTextField *_printerWidthLabel;
+    NSTextField *_printerWidthNote;
     NSButton *_ramDisk;
     NSButton *_t32FastClock;
     NSButton *_debugger;
@@ -202,10 +204,12 @@ static NSView *paneView(NSGridView *grid)
     _driveSpreadLabel = formLabel(@"Drive Separation:");
     _printerSounds = [NSButton checkboxWithTitle:localized(@"Printer Sounds") target:self action:@selector(printerSoundsChanged:)];
     _printerVolumeLabel = formLabel(@"Printer Volume:");
+    _printerWidthLabel = formLabel(@"Printer Width:");
     // As wide as the widest control in the column, Fade Out's checkbox, but
     // no narrower than 290, at which the English note takes three lines.
     CGFloat noteWidth = fmax([_driveIdleMute fittingSize].width, 290.0);
     _driveSpreadNote = formWrappingNote(@"The two drives sat side by side in the disk unit under the monitor, A: on the left. The default places them as heard from in front of the monitor.", noteWidth);
+    _printerWidthNote = formWrappingNote(@"The sounds follow the print head along the line, left to right. The default is as wide as the line sounds from in front of the printer.", noteWidth);
 
     NSGridView *grid = formGrid(@[
         @[formLabel(@"Keyboard:"), _keyClick],
@@ -217,8 +221,10 @@ static NSView *paneView(NSGridView *grid)
         @[[NSGridCell emptyContentView], _driveIdleMute],
         @[formLabel(@"Printer:"), _printerSounds],
         @[_printerVolumeLabel, _sliders[kSettingPrinterSoundsVolume]],
+        @[_printerWidthLabel, _sliders[kSettingPrinterSoundsWidth]],
+        @[[NSGridCell emptyContentView], _printerWidthNote],
     ]);
-    padRows(grid, @[@2, @7], @[@1, @5]);
+    padRows(grid, @[@2, @7], @[@1, @5, @10]);
     // The note goes with the slider above it, not with the checkbox below.
     [[grid rowAtIndex:6] setTopPadding:4.0];
     _keyClickNoteRow = [grid rowAtIndex:1];
@@ -372,6 +378,7 @@ static NSView *paneView(NSGridView *grid)
         kSettingDriveSoundsVolume: [self sliderFor:kSettingDriveSoundsVolume min:0.0 max:2.0],
         kSettingDriveSoundsSpread: [self sliderFor:kSettingDriveSoundsSpread min:0.0 max:1.0],
         kSettingPrinterSoundsVolume: [self sliderFor:kSettingPrinterSoundsVolume min:0.0 max:2.0],
+        kSettingPrinterSoundsWidth: [self sliderFor:kSettingPrinterSoundsWidth min:0.0 max:1.0],
     };
 
     _panes = @[[self generalPane], [self displayPane], [self soundPane], [self machinePane]];
@@ -536,7 +543,10 @@ static NSView *paneView(NSGridView *grid)
     BOOL printerSounds = settingBool(kSettingPrinterSounds);
     [_printerSounds setState:printerSounds ? NSControlStateValueOn : NSControlStateValueOff];
     [_sliders[kSettingPrinterSoundsVolume] setEnabled:printerSounds];
+    [_sliders[kSettingPrinterSoundsWidth] setEnabled:printerSounds];
     [_printerVolumeLabel setTextColor:printerSounds ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_printerWidthLabel setTextColor:printerSounds ? [NSColor labelColor] : [NSColor disabledControlTextColor]];
+    [_printerWidthNote setTextColor:printerSounds ? [NSColor secondaryLabelColor] : [NSColor disabledControlTextColor]];
 
     for (NSString *key in _sliders) {
         [_sliders[key] setDoubleValue:settingDouble(key)];

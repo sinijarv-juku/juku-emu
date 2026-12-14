@@ -1,6 +1,6 @@
 //! Prints a file of printer data, or some lines of text, at the printer's
-//! speed and writes what it sounds like as a WAV file, 44.1 kHz mono
-//! (spec §4.5).
+//! speed and writes what it sounds like as a WAV file, 44.1 kHz stereo,
+//! the head heard as wide as the app has it by default (spec §4.5).
 //!
 //! `cargo run -p juku --profile test --example printer_sound -- [-i data] [out.wav]`
 
@@ -64,16 +64,18 @@ fn main() {
     }
     let end = printer.free_at() + CPU_HZ / 2;
     let n = end * fs / CPU_HZ;
-    let mut pcm = Vec::with_capacity(n as usize * 2);
+    let mut pcm = Vec::with_capacity(n as usize * 4);
     for i in 1..=n {
-        let s = sounds.sample(i * CPU_HZ / fs);
-        pcm.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        let (left, right) = sounds.sample(i * CPU_HZ / fs);
+        for s in [left, right] {
+            pcm.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
     }
     let mut wav = Vec::new();
     wav.extend(b"RIFF");
     wav.extend((36 + pcm.len() as u32).to_le_bytes());
     wav.extend(b"WAVEfmt ");
-    for v in [16u32, 1 | 1 << 16, fs as u32, fs as u32 * 2, 2 | 16 << 16] {
+    for v in [16u32, 1 | 2 << 16, fs as u32, fs as u32 * 4, 4 | 16 << 16] {
         wav.extend(v.to_le_bytes());
     }
     wav.extend(b"data");

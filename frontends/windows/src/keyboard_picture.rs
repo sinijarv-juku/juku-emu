@@ -1,7 +1,8 @@
 //! Replays the core's keyboard picture (spec §6.4, `juku::keyboard::drawing`)
 //! with Direct2D, as frontends/macos/src/KeyboardView.m does with Core
 //! Graphics. Every key, legend and color is the core's; only the PC key
-//! labels' text is set here, with DirectWrite in the system's font.
+//! labels' text is set here, with DirectWrite in the system's font. The
+//! Printer window draws with it too; both draw into a [`Surface`].
 
 use juku::keyboard::drawing::{Label, Op, ops};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -19,9 +20,24 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextLayout,
 };
+use windows::Win32::Foundation::{CloseHandle, D2DERR_RECREATE_TARGET, HANDLE, HMODULE, HWND, WAIT_OBJECT_0};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1DeviceContext, ID2D1Factory1,
+};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain2,
+};
+use windows::Win32::System::Threading::WaitForSingleObjectEx;
 use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS};
-use windows::core::{BOOL, HSTRING, Result, w};
+use windows::core::{BOOL, HSTRING, Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 /// What drawing needs that does not depend on the window: the factories,
@@ -102,6 +118,119 @@ impl Graphics {
             Ok(Text { layout, width: metrics.width, height: metrics.height, baseline: line[0].baseline, cap: size * self.cap_height })
         }
     }
+}
+
+/// A window's picture: a flip-model swap chain on the window, drawn with a
+/// Direct2D device context in pixels. Presenting a frame takes the main
+/// thread about 0.1 ms, where an `ID2D1HwndRenderTarget`'s `EndDraw`, which
+/// copies the frame into the window, takes about 1 ms. The swap chain queues
+/// one frame, and [`Surface::ready`] says whether it can take another; it
+/// does not say when presenting would wait for a driver's frame rate limit
+/// (FRAME_RATE in `printer_window.rs`).
+pub struct Surface {
+    pub context: ID2D1DeviceContext,
+    swap_chain: IDXGISwapChain2,
+    waitable: HANDLE,
+}
+
+const SURFACE_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+impl Surface {
+    /// A surface `width` × `height` pixels on `hwnd`, on the GPU, or on
+    /// WARP, Direct3D's software renderer, without one.
+    pub fn new(g: &Graphics, hwnd: HWND, width: u32, height: u32) -> Result<Surface> {
+        let device = d3d11_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d11_device(D3D_DRIVER_TYPE_WARP))?;
+        let dxgi: IDXGIDevice = device.cast()?;
+
+        unsafe {
+            let factory: ID2D1Factory1 = g.d2d.cast()?;
+            let context = factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            context.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: width.max(1),
+                Height: height.max(1),
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                // While the window is sized, what it shows stays in place
+                // until it is drawn again, rather than stretching.
+                Scaling: DXGI_SCALING_NONE,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                Flags: SURFACE_FLAGS.0 as u32,
+                ..Default::default()
+            };
+            let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let swap_chain: IDXGISwapChain2 = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?.cast()?;
+            let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+            swap_chain.SetMaximumFrameLatency(1)?;
+            let waitable = swap_chain.GetFrameLatencyWaitableObject();
+            let surface = Surface { context, swap_chain, waitable };
+            surface.attach()?;
+            Ok(surface)
+        }
+    }
+
+    /// Makes the back buffer the context's target.
+    fn attach(&self) -> Result<()> {
+        unsafe {
+            let buffer: IDXGISurface = self.swap_chain.GetBuffer(0)?;
+            let properties = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                // Pixels: the windows scale their sizes by their DPI themselves.
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let bitmap = self.context.CreateBitmapFromDxgiSurface(&buffer, Some(&properties))?;
+            self.context.SetTarget(&bitmap);
+            Ok(())
+        }
+    }
+
+    pub fn resize(&self, width: u32, height: u32) -> Result<()> {
+        unsafe {
+            self.context.SetTarget(None);
+            self.swap_chain.ResizeBuffers(0, width.max(1), height.max(1), DXGI_FORMAT_UNKNOWN, SURFACE_FLAGS)?;
+        }
+
+        self.attach()
+    }
+
+    /// True if a frame can be drawn and presented now without waiting; the
+    /// frame must then be presented.
+    pub fn ready(&self) -> bool {
+        unsafe { WaitForSingleObjectEx(self.waitable, 0, false) == WAIT_OBJECT_0 }
+    }
+
+    /// True if `e` says the device is gone, and the surface must be made
+    /// again.
+    pub fn lost(e: &windows::core::Error) -> bool {
+        [D2DERR_RECREATE_TARGET, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].contains(&e.code())
+    }
+
+    /// Shows the frame drawn at the display's next refresh.
+    pub fn present(&self) -> Result<()> {
+        unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)).ok() }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.waitable) };
+    }
+}
+
+fn d3d11_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+    let mut device = None;
+    unsafe {
+        D3D11CreateDevice(None, driver, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, None)?;
+    }
+    device.ok_or_else(windows::core::Error::empty)
 }
 
 /// The cap height of `font`, semibold, per unit of size.

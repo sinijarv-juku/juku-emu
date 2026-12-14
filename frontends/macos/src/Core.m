@@ -189,6 +189,7 @@ extern void             juku_set_drive_sounds_spread(JukuMachine *m, float sprea
 extern void             juku_set_drive_idle_mute(JukuMachine *m, bool on);   // motor fades out 10 s after the last command
 extern void             juku_set_printer_sounds(JukuMachine *m, bool on);   // pins, carriage, paper feed
 extern void             juku_set_printer_sounds_volume(JukuMachine *m, float volume);   // 0–2, 1 by default
+extern void             juku_set_printer_sounds_width(JukuMachine *m, float width);   // 0–1, 0.32 by default
 extern void             juku_set_dip(JukuMachine *m, uint8_t bank, uint8_t value);
 extern void             juku_mouse(JukuMachine *m, int32_t dx, int32_t dy, uint8_t buttons);   // +y down; bit 1 left, bit 0 right
 extern bool             juku_mouse_enabled(const JukuMachine *m);    // software has IR6 unmasked
@@ -239,8 +240,10 @@ typedef struct {
 } JukuPrinterState;
 
 extern void             juku_printer_state(JukuMachine *m, JukuPrinterState *out);
-// Draws the strikes printed on the sheet from the `from`th on into a grey picture, 255 the paper.
-extern void             juku_printer_draw(JukuMachine *m, size_t from, uint32_t dpi, uint8_t *pixels, size_t width, size_t height);
+// Draws the strikes printed on the sheet from the `from`th on into a grey picture, 255 the paper;
+// `rows` gets the first row drawn into and the one after the last, the same row for none.
+extern void             juku_printer_draw(JukuMachine *m, size_t from, uint32_t dpi, uint8_t *pixels, size_t width, size_t height,
+                                          size_t rows[2]);
 // The printer seen from the front (printer::drawing), in two layers of
 // drawing commands like the keyboard's, the sheet's picture between them.
 // Drawing units are millimetres, y down; the picture is as high as the view.

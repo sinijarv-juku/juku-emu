@@ -654,6 +654,13 @@ impl Machine {
         self.sys.speaker.set_printer_volume(volume);
     }
 
+    /// How wide the printer's head is heard along the line, from 0 (in the
+    /// middle wherever it is) to 1 (at the line's ends in one speaker
+    /// alone); 0.32 by default (`printer::sound::WIDTH`, spec §4.5).
+    pub fn set_printer_sounds_width(&mut self, width: f32) {
+        self.sys.speaker.set_printer_width(width);
+    }
+
     /// With `on`, the drive motors fade out once the controller has had no
     /// command for 10 s, though the motor line stays on.
     pub fn set_drive_idle_mute(&mut self, on: bool) {

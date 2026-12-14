@@ -146,8 +146,8 @@ fn fx800_com_prints_estonian_letters_with_national_sets() {
     assert_eq!(text, "AÖØа");
 }
 
-/// With the printer's sounds on, printing is heard, in the middle, and the
-/// machine runs as it does with them off.
+/// With the printer's sounds on, printing is heard, where the head is, and
+/// the machine runs as it does with them off.
 #[test]
 fn printing_is_heard() {
     use juku::audio::AudioRing;
@@ -180,7 +180,10 @@ fn printing_is_heard() {
         }
     }
     let (on, off) = (&rigs[0], &rigs[1]);
-    assert_eq!(on.2, on.3, "in the middle");
+    // "Juku E5104" is printed at the line's left end: heard more on the left.
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let (left, right) = (rms(&on.2), rms(&on.3));
+    assert!(left > 1.1 * right, "{left} {right}");
     let n = on.2.len().min(off.2.len());
     let added = (on.2[..n].iter().zip(&off.2[..n]).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() / n as f32).sqrt();
     assert!(added > 0.002, "{added}");
