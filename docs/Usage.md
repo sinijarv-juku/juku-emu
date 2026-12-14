@@ -129,13 +129,34 @@ of the printer as it prints.
 
 ### Printing
 
-RomBios has to set up the printer port before anything can be printed.
-At the `*` prompt, press CTRL+P twice: the first turns on the echo to
-the printer and the second turns it off again. In RomBios 3.43, use
-CTRL+SHIFT+P instead.
+The usual way to print is to start EKDOS and load a printer driver
+from the disk first. There are two:
 
-After that, programs can print, and in EKDOS CTRL+P sends everything
-shown on the screen to the printer as well.
+| Driver | Printer | On |
+|---|---|---|
+| FX800.COM | Epson FX-800 | the programs disk JUKPROG1 and a few others |
+| COMPU.COM | Compute-mate 160 | most of the school disks |
+
+Type `fx800` (or `compu`) at the `A>` prompt. The driver asks for the
+character set: press 1 for the standard set, or 2 to print the Estonian
+letters. It sets up the printer port, resets the printer and returns to
+EKDOS, and stays in memory. Programs can then print, and CTRL+P sends
+everything shown on the screen to the printer as well, until you press
+CTRL+P again.
+
+The drivers also send the Juku's Cyrillic letters to where the printer
+has them. With the Estonian set, Ä, Ö and Ü print from the printer's
+German characters. The printer has no Õ: FX800.COM prints Ø in its
+place, and COMPU.COM an O with a ^ over it. Both drivers work with the
+emulated printer.
+
+Without a driver, RomBios's own printer routine is used. It sends the
+characters as they are, so Cyrillic and Estonian letters do not print
+as such, and it has to set up the printer port before anything can be
+printed. At the `*` prompt, press CTRL+P twice: the first turns on the
+echo to the printer and the second turns it off again. In RomBios 3.43,
+use CTRL+SHIFT+P instead. After that, programs can print, and CTRL+P in
+EKDOS works as above.
 
 The printer understands the FX-800's commands: draft and NLQ (near
 letter quality) text, its print styles, bit-image graphics, and the
