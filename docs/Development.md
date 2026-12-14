@@ -272,11 +272,9 @@ compatibility with earlier ones. Releases are tagged `vX.Y.Z`; the spec's
 
 ## Releasing
 
-The README and the user's guide describe the latest release, so new
-features go into them here, not when they are made.
-
-1. Bring `README.md` and `docs/Usage.md` up to date with what users see changed since the
-   previous release (`git log vX.Y.Z..`), and commit it.
+1. Check that `README.md` and `docs/Usage.md` cover what users see
+   changed since the previous release (`git log vX.Y.Z..`): they change
+   with the code, so this is a last look, not a rewrite.
 2. Commit the version without `-dev`, `build: bump the version to X.Y.Z`,
    tag it `vX.Y.Z` and push both. The tag runs
    `.github/workflows/release.yml`, which builds the Windows zip and

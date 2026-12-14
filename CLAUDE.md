@@ -69,11 +69,6 @@ or that programs should behave as they would there.
   and the shortcuts on both systems. Plain, readable English for users,
   not the spec's detail: short sentences, a table where settings or
   commands are listed.
-- The README and `docs/Usage.md` describe the latest release, as they are
-  the project page's manual: a change users see goes in at the next
-  release (see Identifiers), not when it is made or merged, so they never
-  offer what the released app lacks. The other documents change with
-  the code.
 - `docs/Development.md`: building, the tests, juku-sdk as a git dependency
   and debugging Juku programs; for people working on the code.
 
@@ -271,11 +266,11 @@ made (0.5.0-dev after release 0.4.0). The OS fields take numbers only:
 they get `MAJOR.MINOR.PATCH` and the build number, 0 for `-dev` and 1 for a
 release; the app shows the version, a `-dev` build with its commit. While
 it is 0.x, a release need not be compatible with earlier ones; spec §3.3
-says what each part means from 1.0.0. To release, first bring `README.md` and
-`docs/Usage.md` up to date with what users see changed since the last tag (`git log
-vX.Y.Z..`, the spec's sections on it), then drop `-dev` in a commit
-of its own, `build: bump the version to X.Y.Z`, and tag it `vX.Y.Z`; the
-next commit starts `X.Y+1.0-dev`. The tag's workflow drafts the GitHub
+says what each part means from 1.0.0. To release, first check that
+`README.md` and `docs/Usage.md` cover what users see changed since the
+last tag (`git log vX.Y.Z..`), then drop `-dev` in a commit of its own,
+`build: bump the version to X.Y.Z`, and tag it `vX.Y.Z`; the next commit
+starts `X.Y+1.0-dev`. The tag's workflow drafts the GitHub
 release with the Windows files; the signed macOS disk image is added from
 the Mac (docs/Development.md, "Releasing").
 
