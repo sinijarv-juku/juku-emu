@@ -17,7 +17,6 @@ pub mod expansion;
 pub mod ffi;
 pub mod floppy;
 pub mod keyboard;
-pub mod lz;
 pub mod machine;
 pub mod mouse;
 pub mod printer;

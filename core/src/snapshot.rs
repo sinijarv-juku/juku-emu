@@ -12,18 +12,16 @@
 //! same on every platform.
 
 use crate::deflate::{self, adler32};
-use crate::lz;
 use crate::video::Frame;
 
-/// Format version written into the `SNAP` section. Version 6 added PPI
-/// handshake state and the printer. Version 5, release 0.6.0's, is read
-/// too: it differs only in what version 6 added. Version 4 had the same
-/// sections in a PNG, in private chunks after the picture; version 3
-/// compressed the disks only, version 2 nothing, and version 1 also had
-/// the active picture (`FRAM`) in place of the beam's raster (`RAST`).
-pub const VERSION: u32 = 6;
-/// The oldest version read.
-pub const OLDEST_VERSION: u32 = 5;
+/// Format version written into the `SNAP` section, and the only one read.
+/// Version 7 compresses with deflate. Versions 3 to 6 used an LZ77 of the
+/// core's own, version 6 adding the PPIs' handshake and the printer;
+/// version 4 had the same sections in a PNG, in private chunks after the
+/// picture; version 3 compressed the disks only, version 2 nothing, and
+/// version 1 also had the active picture (`FRAM`) in place of the beam's
+/// raster (`RAST`).
+pub const VERSION: u32 = 7;
 
 /// The first bytes of a snapshot file. As in PNG's signature, the byte
 /// with its top bit set, CR LF, Ctrl-Z and LF catch a file mangled by a
@@ -208,7 +206,7 @@ impl<'a> Sections<'a> {
         let version = u32::from_le_bytes(head[..4].try_into().unwrap());
         match version {
             0 => Err(SnapshotError::Damaged),
-            v if v < OLDEST_VERSION => Err(SnapshotError::Old),
+            v if v < VERSION => Err(SnapshotError::Old),
             v if v > VERSION => Err(SnapshotError::Version),
             _ => Ok(Sections { list }),
         }
@@ -378,11 +376,11 @@ impl Writer {
         self.bytes(v);
     }
 
-    /// Bytes compressed (`lz`): their count, then the stream as a blob.
+    /// Bytes compressed: their count, then the deflate stream as a blob.
     #[inline(never)]
     pub fn packed(&mut self, v: &[u8]) {
         self.u32(v.len() as u32);
-        self.blob(&lz::compress(v));
+        self.blob(&deflate::deflate(v));
     }
 }
 
@@ -483,7 +481,7 @@ impl<'a> Reader<'a> {
         if n > max {
             return None;
         }
-        lz::decompress(self.blob()?, n)
+        deflate::inflate(self.blob()?, n)
     }
 
     /// Checks that the whole section was read.
@@ -514,7 +512,7 @@ mod tests {
         w.section(*b"meta", b"hello");
         let file = w.finish();
         assert_eq!(file[..SIGNATURE.len()], SIGNATURE);
-        assert_eq!(file[SIGNATURE.len()..][..12], [b'S', b'N', b'A', b'P', 4, 0, 0, 0, 6, 0, 0, 0]);
+        assert_eq!(file[SIGNATURE.len()..][..12], [b'S', b'N', b'A', b'P', 4, 0, 0, 0, 7, 0, 0, 0]);
         assert_eq!(file[file.len() - 12..file.len() - 4], [b'E', b'N', b'D', b' ', 0, 0, 0, 0]);
         let s = Sections::parse(&file).unwrap();
         assert_eq!(s.get(b"meta"), Some(&b"hello"[..]));
@@ -560,11 +558,8 @@ mod tests {
         w.section(*b"SNAP", &(VERSION + 1).to_le_bytes());
         assert_eq!(Sections::parse(&w.finish()).err(), Some(SnapshotError::Version));
         let mut w = SnapshotWriter::new();
-        w.section(*b"SNAP", &(OLDEST_VERSION - 1).to_le_bytes());
+        w.section(*b"SNAP", &(VERSION - 1).to_le_bytes());
         assert_eq!(Sections::parse(&w.finish()).err(), Some(SnapshotError::Old));
-        let mut w = SnapshotWriter::new();
-        w.section(*b"SNAP", &OLDEST_VERSION.to_le_bytes());
-        assert!(Sections::parse(&w.finish()).is_ok());
         let mut w = SnapshotWriter::new();
         w.section(*b"SNAP", &VERSION.to_le_bytes());
         w.section(*b"DATA", &[]);

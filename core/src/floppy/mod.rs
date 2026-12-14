@@ -247,7 +247,8 @@ mod tests {
         let mut w = Writer::new();
         drive.save(&mut w);
         let bytes = w.into_bytes();
-        assert!(bytes.len() < 1000, "{} bytes", bytes.len());
+        // 800 KB of one byte: deflate's longest match, 258 bytes, takes 13 bits.
+        assert!(bytes.len() < 6000, "{} bytes", bytes.len());
 
         let mut r = Reader::new(&bytes);
         let back = Drive::load(&mut r, 10).unwrap();

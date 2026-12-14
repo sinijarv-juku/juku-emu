@@ -157,22 +157,9 @@ impl Ppi {
         w.u8(self.obf as u8 | (self.ack as u8) << 1 | (self.inte_a as u8) << 2);
     }
 
-    /// Release 0.6.0's files have no handshake byte. Its PPI took every
-    /// mode for mode 0, so a bit set of PC6 that was INTE A went into the
-    /// latch, and the buffer was never full.
     pub(crate) fn load(r: &mut Reader) -> Option<Ppi> {
-        let [a, b, mut c, ctrl] = r.array()?;
-        let flags = match r.u8() {
-            Some(f) => f,
-            None => {
-                let mut f = 0x02;
-                if ctrl & 0x70 == 0x20 && c & ACK_A != 0 {
-                    c &= !ACK_A;
-                    f |= 0x04;
-                }
-                f
-            }
-        };
+        let [a, b, c, ctrl] = r.array()?;
+        let flags = r.u8()?;
         (flags < 8).then_some(Ppi { a, b, c, ctrl, obf: flags & 1 != 0, ack: flags & 2 != 0, inte_a: flags & 4 != 0 })
     }
 }
@@ -248,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_round_trip_and_version_5() {
+    fn snapshot_round_trip() {
         let mut p = printer_port();
         p.write(0, 1);
         let mut w = Writer::new();
@@ -256,10 +243,7 @@ mod tests {
         let bytes = w.into_bytes();
         let q = Ppi::load(&mut Reader::new(&bytes)).unwrap();
         assert_eq!((q.obf, q.ack, q.inte_a, q.c), (true, true, true, 0x20));
-
-        // Release 0.6.0 put the bit set of PC6 into the latch.
-        let q = Ppi::load(&mut Reader::new(&[0, 0, 0x60, 0xA2])).unwrap();
-        assert_eq!((q.obf, q.ack, q.inte_a, q.c), (false, true, true, 0x20));
+        assert!(Ppi::load(&mut Reader::new(&[0, 0, 0x60, 0xA2])).is_none(), "no handshake byte");
     }
 
     #[test]

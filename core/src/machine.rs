@@ -954,16 +954,8 @@ impl Machine {
             ],
             ppi1: read_section(s, b"PPI1", Ppi::load)?,
             ppi2: read_section(s, b"PPI2", Ppi::load)?,
-            // Version 5 files have no printer.
-            printer: match s.get(b"PRNT") {
-                None => Printer::new(),
-                Some(_) => read_section(s, b"PRNT", Printer::load)?,
-            },
-            // Version 5 files have none.
-            held: match s.get(b"HELD") {
-                None => 0,
-                Some(_) => read_section(s, b"HELD", |r| r.u64().filter(|&h| h <= cycles))?,
-            },
+            printer: read_section(s, b"PRNT", Printer::load)?,
+            held: read_section(s, b"HELD", |r| r.u64().filter(|&h| h <= cycles))?,
             usart: read_section(s, b"USRT", Usart::load)?,
             fdc: read_section(s, b"FDC ", |r| Fdc::load(r, drives, cycles))?,
             kbd: read_section(s, b"KBD ", Keyboard::load)?,
