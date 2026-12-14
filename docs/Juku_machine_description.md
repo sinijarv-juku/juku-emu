@@ -944,7 +944,7 @@ RomBios is the "resident network monitor", a derivative of the earlier JMON moni
 
 | Entry | Name | Function |
 |---|---|---|
-| FFEE | PRINTCHAR | print A. The driver vector is at the address held in FFEFh; the default is for СМ6329.02 on the user port (§10.7). CTRL+SHIFT+P toggles echo to the printer; in RomBios 3.43m CTRL+P alone does. |
+| FFEE | PRINTCHAR | print A. The driver vector is at the address held in FFEFh; the default is for СМ6329.02 on the user port (§10.7). CTRL+P toggles echo to the printer, with or without SHIFT, in RomBios 3.43 and 3.43m alike (key code 10h, ROM 05EEh). [EMU] |
 | FF77 | HARDCOPY | print the screen; also on ERASE, ESC, P or CTRL+SHIFT+F1 |
 
 **Sound and timers**

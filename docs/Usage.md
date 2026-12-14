@@ -154,9 +154,8 @@ Without a driver, RomBios's own printer routine is used. It sends the
 characters as they are, so Cyrillic and Estonian letters do not print
 as such, and it has to set up the printer port before anything can be
 printed. At the `*` prompt, press CTRL+P twice: the first turns on the
-echo to the printer and the second turns it off again. In RomBios 3.43,
-use CTRL+SHIFT+P instead. After that, programs can print, and CTRL+P in
-EKDOS works as above.
+echo to the printer and the second turns it off again. After that,
+programs can print, and CTRL+P in EKDOS works as above.
 
 The printer understands the FX-800's commands: draft and NLQ (near
 letter quality) text, its print styles, bit-image graphics, and the
