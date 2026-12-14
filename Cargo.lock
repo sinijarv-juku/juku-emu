@@ -11,8 +11,8 @@ dependencies = [
 
 [[package]]
 name = "juku-asm"
-version = "0.5.0"
-source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.5.0#f1afaf8b7c88e9ef40e83a86e9b4fb3d103510dc"
+version = "0.6.0"
+source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.6.0#371e8632e108a26b0a1077a6a981d3943d0abf25"
 dependencies = [
  "juku-i8080",
 ]
@@ -30,18 +30,18 @@ dependencies = [
 
 [[package]]
 name = "juku-demos"
-version = "0.5.0"
-source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.5.0#f1afaf8b7c88e9ef40e83a86e9b4fb3d103510dc"
+version = "0.6.0"
+source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.6.0#371e8632e108a26b0a1077a6a981d3943d0abf25"
 
 [[package]]
 name = "juku-i8080"
-version = "0.5.0"
-source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.5.0#f1afaf8b7c88e9ef40e83a86e9b4fb3d103510dc"
+version = "0.6.0"
+source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.6.0#371e8632e108a26b0a1077a6a981d3943d0abf25"
 
 [[package]]
 name = "juku-json"
-version = "0.5.0"
-source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.5.0#f1afaf8b7c88e9ef40e83a86e9b4fb3d103510dc"
+version = "0.6.0"
+source = "git+https://github.com/sinijarv-juku/juku-sdk?tag=v0.6.0#371e8632e108a26b0a1077a6a981d3943d0abf25"
 
 [[package]]
 name = "juku-thumbnail"

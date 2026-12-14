@@ -65,7 +65,7 @@ SDK's. They are *git dependencies* in `core/Cargo.toml` and
 `debugger/dap/Cargo.toml`:
 
 ```toml
-juku-asm = { git = "https://github.com/sinijarv-juku/juku-sdk", tag = "v0.5.0" }
+juku-asm = { git = "https://github.com/sinijarv-juku/juku-sdk", tag = "v0.6.0" }
 ```
 
 Cargo clones the repository itself, at the tag, into its own cache, and
