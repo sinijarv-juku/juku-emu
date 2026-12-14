@@ -112,6 +112,11 @@ hdiutil attach -quiet -readwrite -noverify -noautoopen $RW
 osascript - "$VOLUME" "$APP.app" <<'END'
 on run {volumeName, appName}
     tell application "Finder"
+        -- Finder sees a volume a moment after hdiutil has attached it.
+        repeat 20 times
+            if exists disk volumeName then exit repeat
+            delay 0.5
+        end repeat
         tell disk volumeName
             open
             set current view of container window to icon view
