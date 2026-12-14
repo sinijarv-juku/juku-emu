@@ -151,11 +151,12 @@ place, and COMPU.COM an O with a ^ over it. Both drivers work with the
 emulated printer.
 
 With a driver loaded, CTRL+SHIFT+F1 prints the screen as a picture,
-about 11 × 8.5 cm. The bottom eight rows of dots stay in the printer
-until something more is printed: press CTRL+P, RETURN and CTRL+P again
-in EKDOS to print them. GTR, the graphics editor, prints its picture
-the same way with its priNt command, and the driver then asks for the
-size: 0 for normal, 1 for twice as large.
+about 11 × 8.5 cm. So do ERASE (Home on your keyboard), ESC and P
+pressed one after another. The bottom eight rows of dots stay in the
+printer until something more is printed: press CTRL+P, RETURN and
+CTRL+P again in EKDOS to print them. GTR, the graphics editor, prints
+its picture the same way with its priNt command, and the driver then
+asks for the size: 0 for normal, 1 for twice as large.
 
 Without a driver, RomBios's own printer routine is used. It sends the
 characters as they are, so Cyrillic and Estonian letters do not print
