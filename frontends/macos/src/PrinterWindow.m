@@ -6,6 +6,7 @@
 
 #import "Core.m"
 #import "KeyboardView.m"
+#import "Settings.m"
 #import "Strings.m"
 
 // Window → Printer (spec §6.10): the sheet in the emulated Epson FX-800
