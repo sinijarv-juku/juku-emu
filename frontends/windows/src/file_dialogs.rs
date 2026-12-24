@@ -1,4 +1,4 @@
-//! The open and save dialogs for snapshots and disk images (the Mac's
+//! The open and save dialogs for snapshots, disk images and ROMs (the Mac's
 //! NSOpenPanel and NSSavePanel, spec §11.2), on `IFileOpenDialog` and
 //! `IFileSaveDialog`.
 
@@ -22,6 +22,7 @@ pub struct Filter {
 }
 
 pub const DISK_IMAGES: Filter = Filter { name: "Disk Images", spec: "*.juk;*.img;*.dsk;*.cpm" };
+pub const ROM_IMAGES: Filter = Filter { name: "ROM Images", spec: "*.bin;*.rom" };
 pub const SNAPSHOTS: Filter = Filter { name: "Juku Snapshots", spec: "*.jukusnap" };
 
 /// Where a dialog opens: `Default` is used only until the user has picked a

@@ -8,8 +8,10 @@
 //!
 //! Section tags in capitals belong to the core. Tags that start with a
 //! lowercase letter belong to the host, which the core stores and returns
-//! without looking inside. All numbers are little-endian, so a file is the
+//! without looking inside; `meta` has the format of the one every host writes. All numbers are little-endian, so a file is the
 //! same on every platform.
+
+pub mod meta;
 
 use crate::deflate::{self, adler32};
 use crate::video::Frame;

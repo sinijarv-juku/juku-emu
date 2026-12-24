@@ -1,7 +1,7 @@
 # Juku
 
 An emulator of the Juku E5101/E5104, the Estonian school computer of the
-late 1980s, for macOS and Windows. The Juku has an Intel 8080 class CPU,
+late 1980s, for macOS, Windows and Linux. The Juku has an Intel 8080 class CPU,
 RomBios in ROM and EKDOS, a CP/M compatible system, on 5.25" floppies.
 
 ![RomBios at its prompt, on the emulated monitor](docs/images/boot.png)
@@ -27,8 +27,8 @@ RomBios in ROM and EKDOS, a CP/M compatible system, on 5.25" floppies.
   sheets at the real printer's speed, with sounds. The pages can be saved
   as PDF or PNG.
 - **Snapshots:** the complete state of the machine, disks included,
-  saved to a file, with quick save and quick load. Finder and Explorer
-  show the screen as the file's thumbnail.
+  saved to a file, with quick save and quick load. Finder, Explorer
+  and GNOME's Files show the screen as the file's thumbnail.
 - **ROMs:** RomBios 3.43m (the default) and 3.43, and the earlier JMON 3.3
   monitor with BASIC, are included. Other system ROMs and expansion ROMs,
   such as JBASIC, can be loaded.
@@ -61,6 +61,11 @@ Download the latest release from the
   Settings has a button for that. The Windows downloads are not signed
   yet, so Windows may warn that it does not know the publisher: choose
   More info, then Run anyway.
+- **Linux with GTK 4.12 or later**, such as Ubuntu 24.04, and OpenGL 4.3:
+  install `Juku-<version>-linux-x64.deb`, or `-arm64.deb` on an ARM
+  computer, with `sudo apt install ./Juku-<version>-linux-x64.deb`. On a
+  distribution without `.deb` packages, unpack the `.tar.gz` into
+  `~/.local`: `tar -xzf Juku-<version>-linux-x64.tar.gz -C ~/.local`.
 
 Disk images are not included. The
 [juku3000](https://github.com/infoaed/juku3000) project, which preserves

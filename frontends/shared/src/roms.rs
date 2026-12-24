@@ -1,23 +1,18 @@
 //! The system ROMs and expansion ROMs (frontends/macos/src/Roms.m and the
-//! ROM half of Main.m's applySettings, spec §6.7). The bundled system ROMs
-//! from resources/roms are built into the exe; the user can also pick ROM
-//! files. A system ROM is named by a string: a bundled ROM's file name
+//! ROM half of Main.m's applySettings, spec §6.7), for the front-ends in Rust.
+//! The bundled system ROMs from resources/roms are built into the program; the
+//! user can also pick ROM files. A system ROM is named by a string: a bundled ROM's file name
 //! without `.bin`, or the absolute path of the user's file. Expansion ROMs
 //! only come from the user's files, named by path; the core checks them.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use juku::Machine;
 use juku::expansion::{self, ExpansionError};
 use juku::machine::ROM_SIZE;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
-use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-use windows::core::{HSTRING, PCWSTR};
 
-use crate::disks::Alert;
+use crate::drives::Alert;
 use crate::settings::{self, EXPANSION_ROM, KEY_CLICK, SYSTEM_ROM};
 use crate::strings::localized;
 
@@ -210,23 +205,5 @@ impl InstalledRoms {
 
         self.key_click_available = m.set_key_click(settings::bool_setting(KEY_CLICK, true));
         alerts
-    }
-}
-
-/// The open dialog for `.bin` and `.rom` files. None if the user cancels.
-pub fn choose_rom_file(owner: HWND, title: &str) -> Option<PathBuf> {
-    unsafe {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let name = HSTRING::from(localized("ROM Images"));
-        let spec = HSTRING::from("*.bin;*.rom");
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }]).ok()?;
-        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
-        let _ = dialog.SetTitle(&HSTRING::from(localized(title)));
-        dialog.Show(Some(owner)).ok()?;
-        let item = dialog.GetResult().ok()?;
-        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path = PathBuf::from(name.to_string().ok()?);
-        CoTaskMemFree(Some(name.0 as *const _));
-        Some(path)
     }
 }

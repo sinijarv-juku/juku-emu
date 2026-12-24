@@ -1,0 +1,16 @@
+# What the front-ends in Rust share (spec §2, "Shared Rust code"): the
+# settings, CRT profiles, ROMs, drives, snapshot files, strings and the
+# keyboard's table. It has no OS APIs: what it needs of the system is the
+# trait `Platform`, which each front-end implements. The CRT headers beside
+# this file are not part of the crate.
+
+[package]
+name = "juku-frontend"
+edition = "2024"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+juku = { path = "../../core" }

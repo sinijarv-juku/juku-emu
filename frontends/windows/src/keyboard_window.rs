@@ -13,8 +13,10 @@ use std::cell::RefCell;
 
 use juku::Machine;
 use juku::keyboard::drawing::{self, HEIGHT, KeyboardState, WIDTH};
-use juku::keyboard::layout::{KEYCAPS, Keycap, Legend};
+use juku::keyboard::layout::KEYCAPS;
 use juku::keyboard::{KEY_CAPS, KEY_CTRL, KEY_SHIFT};
+use juku_frontend::keyboard_info::{PcKeys, TAG_MODES, TagMode, tag_mode_setting};
+use juku_frontend::settings::{self, KEYBOARD_TAGS, SECTION_KEYBOARD_WINDOW};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush};
@@ -29,9 +31,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::emu_window;
 use crate::keyboard_picture::{Graphics, Surface, color, fit, rect, replay, to_picture};
-use crate::keymap::{self, HostKey};
-use crate::settings::{self, KEYBOARD_TAGS, SECTION_KEYBOARD_WINDOW};
-use crate::strings::{format, localized};
+use crate::keymap;
+use crate::strings::localized;
 use crate::theme;
 use crate::tool_window;
 
@@ -52,24 +53,6 @@ const PAD: f32 = 16.0;
 /// How long the info strip keeps a key after the pointer leaves it.
 const LINGER_TIMER: usize = 1;
 const LINGER_MS: u32 = 150;
-
-/// How PC key tags are shown on the keys (`KeyboardTags`).
-#[derive(Clone, Copy, PartialEq)]
-enum TagMode {
-    WhereDifferent = 0,
-    All = 1,
-    Off = 2,
-}
-
-const TAG_MODES: [(TagMode, &str); 3] = [(TagMode::WhereDifferent, "Where Different"), (TagMode::All, "All"), (TagMode::Off, "Off")];
-
-fn tag_mode_setting() -> TagMode {
-    match settings::string_setting(KEYBOARD_TAGS).as_deref() {
-        Some("1") => TagMode::All,
-        Some("2") => TagMode::Off,
-        _ => TagMode::WhereDifferent,
-    }
-}
 
 /// Where the strip's parts are, in pixels of the client area.
 struct StripLayout {
@@ -97,9 +80,7 @@ struct KeyboardWindow {
     held: Option<usize>,
     /// SHIFT and CTRL, held by a click until the next key.
     latched: Vec<u8>,
-    host_keys: Vec<Vec<HostKey>>,
-    tags: Vec<Option<String>>,
-    differing: Vec<bool>,
+    keys: PcKeys,
     tag_mode: TagMode,
     hover_segment: Option<usize>,
     tracking: bool,
@@ -216,9 +197,7 @@ fn create(owner: HWND) -> Option<HWND> {
         shown: None,
         held: None,
         latched: Vec::new(),
-        host_keys: Vec::new(),
-        tags: Vec::new(),
-        differing: Vec::new(),
+        keys: PcKeys::default(),
         tag_mode: tag_mode_setting(),
         hover_segment: None,
         tracking: false,
@@ -361,21 +340,9 @@ impl KeyboardWindow {
         fit(self.keyboard_rect(), (WIDTH, HEIGHT))
     }
 
-    /// Each keycap's PC keys in the current layout, and its tag.
+    /// Each keycap's PC keys in the current layout.
     fn update_tags(&mut self) {
-        self.host_keys = KEYCAPS.iter().map(keymap::host_keys).collect();
-        self.tags = self.host_keys.iter().map(|keys| keymap::tag_key(keys).map(|k| k.tag.clone())).collect();
-        self.differing = self.host_keys.iter().map(|keys| keymap::tag_key(keys).is_some_and(|k| !k.natural)).collect();
-    }
-
-    fn tag_shown(&self, index: usize) -> bool {
-        let has_tag = self.tags.get(index).is_some_and(Option::is_some);
-
-        match self.tag_mode {
-            TagMode::All => has_tag,
-            TagMode::WhereDifferent => has_tag && self.differing.get(index).copied().unwrap_or(false),
-            TagMode::Off => false,
-        }
+        self.keys = PcKeys::new(keymap::host_keys);
     }
 
     // ---- Following the machine -------------------------------------------------
@@ -558,31 +525,6 @@ impl KeyboardWindow {
 
     // ---- The info strip -----------------------------------------------------------
 
-    /// The strip's three lines for the key shown, or for none.
-    fn strip_lines(&self) -> [String; 3] {
-        let Some(index) = self.shown else {
-            return [
-                localized("Juku E5101 keyboard").into(),
-                localized("Click a key to press it. SHIFT and CTRL stay down until the next key.").into(),
-                localized("Keys go down as you type, too.").into(),
-            ];
-        };
-        let k: &Keycap = &KEYCAPS[index];
-        let name = match k.legend {
-            Legend::Pair | Legend::TwoLines => format!("{} {}", k.top, k.bottom),
-            Legend::Blank => localized("Space bar").into(),
-            _ => k.top.into(),
-        };
-        let names: Vec<&str> = self.host_keys.get(index).map(|keys| keys.iter().map(|k| k.name.as_str()).collect()).unwrap_or_default();
-        let names = if names.is_empty() { "—".to_string() } else { names.join(", ") };
-        let meta = match k.id {
-            KEY_CAPS => localized("It follows your PC’s Caps Lock, so it cannot be clicked.").into(),
-            KEY_SHIFT | KEY_CTRL => localized("A click holds it down until the next key.").into(),
-            id => localized("Column %d, row %d of the key matrix").replacen("%d", &(id >> 3).to_string(), 1).replacen("%d", &(id & 7).to_string(), 1),
-        };
-        [name, format(localized("On your PC: %@"), &[&names]), meta]
-    }
-
     /// Measures the strip's controls and places its parts: the preview at
     /// the left, the text beside it, and at the right the PC Keys control
     /// above the mode pills.
@@ -654,7 +596,7 @@ impl KeyboardWindow {
             replay(g, target, &picture[..length], l.preview, &fit(l.preview, size), &|_| None)?;
         }
 
-        let [name, line, meta] = self.strip_lines();
+        let [name, line, meta] = self.keys.describe(self.shown);
         let (left, right, mut y) = l.info;
         let lines = [(name, s(14.5), DWRITE_FONT_WEIGHT_SEMI_BOLD, text, s(20.0)), (line, s(12.0), DWRITE_FONT_WEIGHT_NORMAL, text, s(17.0)), (meta, s(11.5), DWRITE_FONT_WEIGHT_NORMAL, gray, s(16.0))];
 
@@ -754,7 +696,7 @@ impl KeyboardWindow {
 
         let context = surface.context.clone();
         let target: &ID2D1RenderTarget = &context;
-        let labeled: Vec<bool> = (0..KEYS).map(|i| self.tag_shown(i)).collect();
+        let labeled: Vec<bool> = (0..KEYS).map(|i| self.keys.tag_shown(i, self.tag_mode)).collect();
         let state = KeyboardState { down: &self.down, labeled: &labeled, hover: self.hover };
         let length = drawing::draw_into(&mut self.picture, |out| drawing::keyboard(&state, out));
         let keyboard = self.keyboard_rect();
@@ -764,7 +706,7 @@ impl KeyboardWindow {
             let brush = target.CreateSolidColorBrush(&color(0), None)?;
             target.PushAxisAlignedClip(&keyboard, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             let drawn = replay(&self.graphics, target, &self.picture[..length], keyboard, &self.keyboard_transform(), &|i| {
-                self.tags.get(i as usize).cloned().flatten()
+                self.keys.tag(i as usize)
             });
             target.PopAxisAlignedClip();
             let drawn = drawn.and_then(|()| self.draw_strip(target, &brush));

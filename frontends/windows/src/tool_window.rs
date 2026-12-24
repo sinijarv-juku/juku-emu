@@ -12,13 +12,16 @@
 
 use std::cell::Cell;
 
+use juku_frontend::settings;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, ReleaseCapture, SetActiveWindow, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::settings::{self, WINDOW_FRAME};
+/// The key of a window's frame in its section of `Juku.ini`: the Mac's
+/// "NSWindow Frame Juku", as `left,top,right,bottom` of its normal position.
+pub const WINDOW_FRAME: &str = "Frame";
 
 /// A move or size by the mouse, which the window does itself.
 #[derive(Clone, Copy)]

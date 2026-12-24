@@ -127,12 +127,12 @@ struct CRTUniforms {
     float bloom;            // beam widening with the beam's light
     float glow;             // halo strength
     float vignette;
-    unsigned int glassOnly; // Zoom's Tube Only: black outside the glass
+    uint glassOnly; // Zoom's Tube Only: black outside the glass
     float room;             // the room light, linear, which lights the plastic, the badge and the room
     float black;            // the beam's light for black, as a share of the nominal white's: the Brightness setting
-    unsigned int environment; // the room round the monitor, the Room setting: kRoomHome, kRoomSchool or kRoomNight
-    unsigned int glassReflections; // the glass mirrors the room: the Glass Reflections setting
-    unsigned int material;  // the monitor's plastic, the Material setting: kMaterialSatin, kMaterialGlossy or kMaterialMatte
+    uint environment; // the room round the monitor, the Room setting: kRoomHome, kRoomSchool or kRoomNight
+    uint glassReflections; // the glass mirrors the room: the Glass Reflections setting
+    uint material;  // the monitor's plastic, the Material setting: kMaterialSatin, kMaterialGlossy or kMaterialMatte
 };
 
 // ---- The front-ends' ----------------------------------------------------------

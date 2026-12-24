@@ -516,15 +516,18 @@ static void fatalError(NSString *message)
 - (NSData *)snapshotData
 {
     NSString *version = [[NSBundle mainBundle] infoDictionary][@"JukuVersion"];
-    NSMutableDictionary<NSString *, NSString *> *meta = [NSMutableDictionary dictionary];
-    meta[@"app"] = [NSString stringWithFormat:@"Juku %@", version];
-    meta[@"saved"] = [[[NSISO8601DateFormatter alloc] init] stringFromDate:[NSDate date]];
-    meta[@"rom"] = romMetaName(_romName);
-    meta[@"expansion"] = [_expansionPath lastPathComponent];
+    NSMutableArray *names = [NSMutableArray array];
 
     for (int drive = 0; drive < JukuDriveCount; drive++) {
-        meta[[NSString stringWithFormat:@"disk%d", drive]] = [_disks hasDisk:drive] ? [_disks nameForDrive:drive] : nil;
+        [names addObject:[_disks hasDisk:drive] ? [_disks nameForDrive:drive] : [NSNull null]];
     }
+
+    SnapshotMeta *meta = [[SnapshotMeta alloc] init];
+    [meta setApp:[NSString stringWithFormat:@"Juku %@", version]];
+    [meta setSaved:[[[NSISO8601DateFormatter alloc] init] stringFromDate:[NSDate date]]];
+    [meta setRom:romMetaName(_romName)];
+    [meta setExpansion:[_expansionPath lastPathComponent]];
+    [meta setDiskNames:names];
 
     // Where the files are on this Mac, readable only here.
     NSMutableDictionary *links = [NSMutableDictionary dictionary];
@@ -539,7 +542,7 @@ static void fatalError(NSString *message)
     links[@"SystemROM"] = isSystemRomFile(_romName) ? _romName : nil;
     links[@"ExpansionROM"] = _expansionPath;
 
-    NSData *metaData = snapshotMeta(meta);
+    NSData *metaData = snapshotMetaSection(meta);
     NSData *sealed = sealSnapshotLinks(links);
     JukuSection sections[2] = {
         {{'m', 'e', 't', 'a'}, [metaData bytes], [metaData length]},
@@ -580,7 +583,7 @@ static void fatalError(NSString *message)
     // the RAM disk, and the machine, as they are.
     setSetting(kSettingRamDisk, @(juku_ram_disk(_machine)));
 
-    NSDictionary<NSString *, NSString *> *meta = parseSnapshotMeta(snapshotSection(file, "meta"));
+    SnapshotMeta *meta = parseSnapshotMeta(snapshotSection(file, "meta"));
     // Nil for a snapshot from another Mac.
     NSDictionary *links = openSnapshotLinks(snapshotSection(file, "mac "));
     NSString *romPath = [links[@"SystemROM"] isKindOfClass:[NSString class]] ? links[@"SystemROM"] : nil;
@@ -589,7 +592,7 @@ static void fatalError(NSString *message)
     // The ROMs as the snapshot put them in the machine, matched by their bytes.
     NSMutableData *rom = [NSMutableData dataWithLength:kSystemRomSize];
     juku_system_rom(_machine, [rom mutableBytes]);
-    NSString *romName = systemRomSetting(rom, meta[@"rom"], romPath);
+    NSString *romName = systemRomSetting(rom, [meta rom], romPath);
 
     if (romName) {
         _romName = romName;
@@ -604,7 +607,7 @@ static void fatalError(NSString *message)
     size_t windowLength = 0;
     const uint8_t *windowBytes = juku_expansion_rom(_machine, &windowLength);
     NSData *window = [NSData dataWithBytes:windowBytes length:windowLength];
-    NSString *expansion = [window length] > 0 ? expansionRomSetting(window, meta[@"expansion"], expansionPath) : nil;
+    NSString *expansion = [window length] > 0 ? expansionRomSetting(window, [meta expansion], expansionPath) : nil;
 
     if ([window length] == 0 || expansion) {
         _expansionPath = expansion;
@@ -619,17 +622,15 @@ static void fatalError(NSString *message)
 
     // The key click follows the setting, not the snapshot.
     [self applySettings:nil];
-    NSMutableArray *names = [NSMutableArray array];
     NSMutableArray *paths = [NSMutableArray array];
 
     for (int drive = 0; drive < JukuDriveCount; drive++) {
         NSDictionary *link = drive < (int)[diskLinks count] ? diskLinks[drive] : nil;
         id path = [link isKindOfClass:[NSDictionary class]] ? link[@"Path"] : nil;
-        [names addObject:meta[[NSString stringWithFormat:@"disk%d", drive]] ?: [NSNull null]];
         [paths addObject:[path isKindOfClass:[NSString class]] ? path : [NSNull null]];
     }
 
-    [_disks attachRestoredDisks:names paths:paths];
+    [_disks attachRestoredDisks:[meta diskNames] paths:paths];
     [[self emuView] machineRestored];
     [_printerWindow machineRestored];
     return YES;

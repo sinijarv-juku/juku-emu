@@ -2,7 +2,7 @@
 
 A native emulator of the Juku E5101/E5104, an Estonian school computer from
 the late 1980s (Intel 8080 class CPU, RomBios in ROM, EKDOS on floppies), for
-macOS and Windows.
+macOS, Windows and Linux.
 
 - `core/` is the emulation core: a Rust crate (`juku`) with no dependencies and
   no OS APIs. The macOS app talks to it only through the C ABI in
@@ -33,6 +33,15 @@ macOS and Windows.
   in spec §11. `frontends/windows/thumbnail/` is Explorer's thumbnail
   handler for snapshots, a DLL. The macOS app is the reference for
   behavior.
+- `frontends/linux/` is the Linux layer (spec §13): Rust with
+  the `gtk4` crate, the CRT display in OpenGL in a `GtkGLArea`. Its shaders are the Windows
+  app's `Shaders.hlsl`, which its `build.rs` turns into GLSL.
+- `frontends/shared/` is what the Windows and Linux apps share: the crate
+  `juku-frontend` (settings, CRT profiles, ROMs, drives, snapshot files,
+  strings, the keyboard's table; spec §2, "Shared Rust code"), which has no
+  OS APIs. What differs by system is its trait `Platform`, which each app
+  implements in its `platform.rs`. The two CRT headers there are not part
+  of the crate: the Mac app and the core use them too.
 - `resources/` holds what the front-ends share: the ROM images in `roms/`
   (`ekta31.bin`, `ekta37.bin`, `jmon33.bin`, 16 KB each; `ekta37.bin` is
   the default) and the UI strings in `strings/`. The user can also pick a ROM
@@ -54,7 +63,7 @@ or that programs should behave as they would there.
 
 - `docs/Emulator_spec.md`: how the emulator is built (layout, build, core
   architecture, FFI, macOS layer, rendering, tests, decisions taken, the
-  Windows front-end in §11).
+  Windows front-end in §11, the Linux one in §13).
 - `docs/Juku_machine_description.md`: how the real machine works (memory and
   I/O maps, devices, keyboard, video, boot, RomBios interface). The spec cites
   it as "MD §n".
@@ -66,7 +75,7 @@ or that programs should behave as they would there.
 - `README.md`: for people using the app: its features, installation,
   how to start, and the screenshots in `docs/images/`.
 - `docs/Usage.md`: the user's guide: the menus, windows and settings,
-  and the shortcuts on both systems. Plain, readable English for users,
+  and the shortcuts on each system. Plain, readable English for users,
   not the spec's detail: short sentences, a table where settings or
   commands are listed.
 - `docs/Development.md`: building, the tests, juku-sdk as a git dependency
@@ -84,17 +93,18 @@ behavioral reference only for what nothing real settles.
 ./build.sh dist       # release build for other Macs; dist x86_64 for Intel Macs
 ./run.sh              # run the built app with its log stream attached
 
-cargo test                                                 # all tests: the core's and the debug server's
+cargo test                                                 # all tests: the core's, the debug server's and juku-frontend's
 cargo test -p juku --test boot                             # one test file of the core
 cargo test -p juku --test cpu_exercisers -- --ignored      # 8080EXM, ~20 s; the test programs are downloaded
 cargo test -p juku-dap                                     # the debug server, with a DAP client over a socket
+cargo test -p juku-frontend                                # what the Windows and Linux apps share, on any system
 python3 ../juku-sdk/vscode/package.py && code --install-extension ../juku-sdk/target/juku.vsix   # the VS Code extension, juku-sdk's
 cargo run -p juku --profile test --example bench           # emulation speed, × real time
 cargo run -p juku --release -Z build-std=std --target $(rustc -vV | sed -n 's/^host: //p') --example bench   # the same as the app is built: use this to compare before and after
 
 CODE_SIGN_IDENTITY=<hash> ./package.sh [arm64|x86_64]   # signed target/Juku-<version>-macos-{arm64,x64}.dmg, its window laid out by Finder (spec §3.4)
 
-../juku-sdk/build.sh install                               # the SDK's commands, juku-asm too, on the PATH
+(cd ../juku-sdk && cargo xtask install)                    # the SDK's commands, juku-asm too, on the PATH
 juku-asm [-l] [-s] [-g] [-o out.bin] <source.asm>            # assemble to source.bin; -g also writes source.dbg, the debug information (spec §12.6)
 juku-disk ls|get|put|rm|new <image> ...                     # files on EKDOS disk images: juku-sdk's, ../juku-sdk/target/bin
 juku-dis [-s] [-i rombios.inc] [-p] [-b 0] [-r start-end] <file>   # disassemble: juku-sdk's; base 100 (COM) by default, -s source
@@ -109,13 +119,24 @@ build.cmd debug       # unoptimized console program: its log shows in the termin
 build.cmd dist        # release build for other PCs, target\Juku-<version>-windows-x64.zip,
                       # and with Inno Setup 6 installed, ...-setup.exe
 powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwork.ps1   # Juku.ico and the installer's images from the Mac icon
-..\juku-sdk\build.cmd install                 # the SDK's commands, juku-asm too, on the PATH
+cd ..\juku-sdk && cargo xtask install         # the SDK's commands, juku-asm too, on the PATH
+```
+
+On Linux:
+
+```text
+./build-linux.sh             # release build tuned for this PC -> target/linux/{bin,share}
+./build-linux.sh debug       # unoptimized
+./build-linux.sh dist        # release build for other PCs, target/Juku-<version>-linux-<x64|arm64>.{tar.gz,deb}
+cargo build -p juku-linux    # target/cargo/debug/juku, while working on it
+cargo test -p juku-linux     # its unit tests
 ```
 
 - The build needs nightly Rust (`-Z build-std`, `panic = "immediate-abort"`)
   with `rust-src`, pinned by date in `rust-toolchain.toml`, the same date
   as juku-sdk's: change both together; on macOS Xcode's Metal Toolchain component, on Windows the
-  Visual Studio Build Tools (the MSVC linker) and the Windows SDK (`rc.exe`).
+  Visual Studio Build Tools (the MSVC linker) and the Windows SDK (`rc.exe`),
+  on Linux the packages that docs/Development.md names.
   The Windows installer needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`);
   without it `build.cmd dist` makes the zip only.
 - Plain cargo cannot use the release profile, because `immediate-abort` needs
@@ -125,8 +146,9 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
   `Cargo.lock`, the profiles there and in no crate's manifest.
   `.cargo/config.toml` puts cargo's output in `target/cargo`, so `cargo
   clean` leaves the app and the packages in `target/` alone. Plain cargo
-  takes the core and the debug server; the Windows crates build on Windows
-  only, named with `-p` (`build.cmd` does).
+  takes the core, the debug server and `juku-frontend`; the Windows crates
+  build on Windows only and the Linux one on Linux only, named with `-p`
+  (`build.cmd` and `build-linux.sh` do).
 - **rust-analyzer on a Mac** checks the whole workspace (`cargo check
   --workspace`), so it shows errors from the Windows crates and the
   `windows` crate's sources. Set `rust-analyzer.check.workspace = false` in
@@ -191,7 +213,7 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
 - **Dotfiles are ignored.** `.gitignore` ignores everything starting with a
   dot except itself, `.gitattributes`, `.github/` and `.cargo/`; another
   dotfile needs its own exception. `.cargo/config.toml` sets only the target
-  directory: the build flags stay in `build.sh` and `build.cmd`, since they
+  directory: the build flags stay in the build scripts, since they
   depend on the mode and would otherwise apply to `cargo test` too.
 - **The keyboard and printer pictures are the core's.**
   `core/src/keyboard/drawing.rs` draws the Keyboard window, and
@@ -208,6 +230,12 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
   Windows modules. `Core.m` declares `JukuCrtSettings`, `TubeMargins` and
   `JukuProfileValues` as the core lays them out, and checks
   `CRTUniforms`' offsets against `crt::CrtUniforms`.
+- **What a snapshot's `meta` section says is the core's**
+  (`core/src/snapshot/meta.rs`), and so are matching an expansion ROM's
+  file to a snapshot's (`expansion.rs`) and a host key to a keycap's legend
+  (`Keycap::says`). `Core.m` declares `JukuSnapshotMeta` as `ffi.rs` lays it
+  out. Spec §2, "Which crate shared code goes in", says what else belongs
+  there.
 - **The monitor badge's lettering and emblem are the core's.**
   `core/src/badge.rs` draws them into a bitmap that both CRT passes use as
   a texture; the shaders only light it. Its letters are made by
@@ -232,23 +260,27 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
   numbers alone, a float's with a decimal point and no `f`. The HLSL is
   compiled by `build.rs` with warnings as errors, so the code keeps to
   fxc's rules: `line`, `flat` and `out` are HLSL keywords, and fxc takes
-  an early return in a function for a use of an uninitialized value. A
-  change compiles on Windows only; build the Mac app to check Metal.
+  an early return in a function for a use of an uninitialized value. The
+  Linux build compiles the same HLSL with `glslang`, which reads `uint` but
+  not `unsigned int`. A change compiles with fxc on Windows only; build the
+  Mac app to check Metal.
 - **The Windows artwork is made, not drawn.** `frontends/windows/resources/Juku.ico`
   and the installer's `Wizard*Image-*.png` come from the Mac's `Juku.icon`
   through `make_artwork.ps1`; after changing the Mac icon, run it and commit
-  what it writes.
+  what it writes. The Linux icon is put together by `build-linux.sh` from
+  the same layers.
 - **Explorer holds the thumbnail DLL.** Once it has drawn snapshot
   thumbnails, `target\windows\JukuThumbnail.dll` stays loaded for a while
   and `build.cmd` cannot replace it until it is let go. The DLL's class ID is
   written in `frontends/windows/thumbnail/src/lib.rs` and in
   `frontends/windows/src/file_types.rs`; keep them the same.
-- **Windows-only strings** go at the end of both `.strings` files, under the
-  `/* Windows only */` comment. Their keys are new; the shared keys are the
-  Mac's English titles. A Windows menu item also needs its title with the
-  underlined letter marked, keyed `&` plus the English title
-  (`"&Machine" = "Ma&chine";`), in the menu-title block at the end. The
-  menu bar's letters must not be Alt shortcut letters (spec §11.3).
+- **Strings the Mac does not use** go at the end of both `.strings` files,
+  under the `/* Not on the Mac */` comment. Their keys are new; the shared
+  keys are the Mac's English titles. A Windows or Linux menu item also
+  needs its title with the underlined letter marked, keyed `&` plus the
+  English title (`"&Machine" = "Ma&chine";`), in the menu-title block at
+  the end. The menu bar's letters must not be Alt shortcut letters (spec
+  §11.3).
 - **Windows dialogs have an icon.** Every alert, message box and task
   dialog shows the icon for what it says: the error icon for something
   that could not be done, the question mark for a question
@@ -259,7 +291,7 @@ powershell -ExecutionPolicy Bypass -File frontends\windows\resources\make_artwor
 ## Identifiers
 
 The version is the file `VERSION`, and nowhere else: the app's bundle, the
-Quick Look extension and the Windows exe and installer take it from there
+Quick Look extension, the Windows exe and installer and the Linux packages take it from there
 when built. The crates have none (Cargo's 0.0.0). It is a semantic
 version, `MAJOR.MINOR.PATCH`, with `-dev` while the next version is being
 made (0.5.0-dev after release 0.4.0). The OS fields take numbers only:
@@ -271,7 +303,7 @@ says what each part means from 1.0.0. To release, first check that
 last tag (`git log vX.Y.Z..`), then drop `-dev` in a commit of its own,
 `build: bump the version to X.Y.Z`, and tag it `vX.Y.Z`; the next commit
 starts `X.Y+1.0-dev`. The tag's workflow drafts the GitHub
-release with the Windows files; the signed macOS disk image is added from
+release with the Windows and Linux files; the signed macOS disk image is added from
 the Mac (docs/Development.md, "Releasing").
 
 The draft's notes have the introduction and the Downloads section, which

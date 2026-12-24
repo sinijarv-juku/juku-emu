@@ -15,14 +15,16 @@
 //! own buttons above it; the printer, at the top of the column, brings the
 //! printer back.
 
-use std::cell::{OnceCell, RefCell};
-use std::path::{Path, PathBuf};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use juku::Machine;
 use juku::keyboard::drawing::draw_into;
 use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WIDTH};
-use juku::printer::{Sheet, export, render};
+use juku::printer::render;
+use juku_frontend::drives::Alert;
+use juku_frontend::printed_pages::{self, CANNOT_EXPORT, Page, export_name, write_pdf, write_png};
+use juku_frontend::settings::{self, PRINTER_NEWEST_FIRST, SECTION_PRINTER_WINDOW};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_FILL_MODE_ALTERNATE, D2D1_PIXEL_FORMAT,
@@ -46,11 +48,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::disks::Alert;
 use crate::emu_window;
 use crate::file_dialogs::{self, Filter};
 use crate::keyboard_picture::{Graphics, Surface, color, rect, replay};
-use crate::settings::{self, PRINTER_NEWEST_FIRST, SECTION_PRINTER_WINDOW};
 use crate::strings::localized;
 use crate::theme;
 use crate::tool_window;
@@ -86,10 +86,6 @@ const PAGE_BACKGROUND: u32 = 0x4D4D4DFF;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 6.0;
 
-/// How often the pages printed are taken from the core, whether the window
-/// is open or not.
-const COLLECT_SECONDS: f64 = 0.25;
-
 /// The most frames a second the window draws, every few of the display's
 /// refreshes, evenly. The head crosses the sheet at 20 inches a second, a
 /// third of an inch in a 60th of a second, so it moves in jumps at lower
@@ -107,49 +103,12 @@ const FRAME_RATE: f64 = 120.0;
 /// driver; one that does not wait takes about 0.1 ms.
 const WAITED: f64 = 0.001;
 
-/// The pictures' resolutions: the column's, a page shown's (round dots up
-/// to about 2× on a 96-DPI screen) and PNG export's.
-const THUMBNAIL_DPI: u32 = 72;
+/// The resolution of a page shown: round dots up to about 2× on a 96-DPI
+/// screen.
 const VIEWER_DPI: u32 = 200;
-const EXPORT_DPI: u32 = 300;
 
 const PDF: Filter = Filter { name: "PDF", spec: "*.pdf" };
 const PNG: Filter = Filter { name: "PNG, 300 dpi", spec: "*.png" };
-const CANNOT_EXPORT: &str = "The pages could not be saved as “%@”.";
-
-/// A printed sheet, which the app holds once the core has given it up.
-struct Page {
-    sheet: Sheet,
-    /// Which page it is, for the selection and the thumbnails: given in the
-    /// order printed, and kept when pages are removed. The number shown is
-    /// its place among the pages (`number`), counted again then.
-    id: usize,
-    /// The sheet at THUMBNAIL_DPI: width, height and grey pixels.
-    thumbnail: OnceCell<(u32, u32, Vec<u8>)>,
-}
-
-impl Page {
-    fn thumbnail(&self) -> &(u32, u32, Vec<u8>) {
-        self.thumbnail.get_or_init(|| render::render(&self.sheet, THUMBNAIL_DPI))
-    }
-}
-
-fn page_title(number: usize) -> String {
-    localized("Page %ld").replace("%ld", &number.to_string())
-}
-
-/// A page's number: its place among the pages, from 1.
-fn number(page: &Page) -> usize {
-    PRINTED.with_borrow(|p| p.pages.iter().position(|q| q.id == page.id)).map_or(0, |i| i + 1)
-}
-
-/// The pages taken from the core, in the order printed.
-struct Printed {
-    pages: Vec<Rc<Page>>,
-    /// The last page's id.
-    last_id: usize,
-    collected_at: f64,
-}
 
 /// The sheet in the printer as the window shows it (`juku_printer_state`
 /// on the Mac): its size in the sheet's units, 1/1440" across and 1/432"
@@ -285,7 +244,6 @@ struct PrinterWindow {
 }
 
 thread_local! {
-    static PRINTED: RefCell<Printed> = const { RefCell::new(Printed { pages: Vec::new(), last_id: 0, collected_at: f64::NEG_INFINITY }) };
     static WINDOW: RefCell<Option<PrinterWindow>> = const { RefCell::new(None) };
 }
 
@@ -332,9 +290,7 @@ pub fn toggle(owner: HWND) {
 /// the printer while the window is shown. Called on each tick of the
 /// emulator window, with its machine and the display's refresh period.
 pub fn follow(machine: &mut Machine, refresh: f64) {
-    let now = emu_window::now();
-
-    if PRINTED.with_borrow(|p| now - p.collected_at >= COLLECT_SECONDS) {
+    if printed_pages::due(emu_window::now()) {
         collect(machine);
     }
 
@@ -350,16 +306,7 @@ pub fn follow(machine: &mut Machine, refresh: f64) {
 /// Takes the pages the core has printed. It must run before a snapshot
 /// replaces the printer.
 pub fn collect(machine: &mut Machine) {
-    let sheets = machine.printer().take_printed();
-    let added = !sheets.is_empty();
-    PRINTED.with_borrow_mut(|p| {
-        p.collected_at = emu_window::now();
-
-        for sheet in sheets {
-            p.last_id += 1;
-            p.pages.push(Rc::new(Page { sheet, id: p.last_id, thumbnail: OnceCell::new() }));
-        }
-    });
+    let added = printed_pages::collect(machine, emu_window::now());
 
     // The column scrolls to the newest page, at its end or its top.
     if added {
@@ -666,7 +613,7 @@ impl PrinterWindow {
     /// The pages as the column lists them: in the order printed, or the
     /// newest first.
     fn pages(&self) -> Vec<Rc<Page>> {
-        let mut pages = PRINTED.with_borrow(|p| p.pages.clone());
+        let mut pages = printed_pages::all();
 
         if settings::bool_setting(PRINTER_NEWEST_FIRST, false) {
             pages.reverse();
@@ -677,7 +624,7 @@ impl PrinterWindow {
 
     /// The pages selected, in the order printed.
     fn selected_pages(&self) -> Vec<Rc<Page>> {
-        PRINTED.with_borrow(|p| p.pages.iter().filter(|page| self.selected.contains(&page.id)).cloned().collect())
+        printed_pages::all().into_iter().filter(|page| self.selected.contains(&page.id)).collect()
     }
 
     /// The printer's picture at the top of the column, in pixels.
@@ -714,7 +661,7 @@ impl PrinterWindow {
     fn max_scroll(&self) -> f32 {
         let dpi = self.window_dpi();
         let s = |dips: f32| scale(dips, dpi).round();
-        let count = PRINTED.with_borrow(|p| p.pages.len()) as f32;
+        let count = printed_pages::all().len() as f32;
         let height = self.pages_top() + count * (s(THUMB_HEIGHT) + s(LABEL) + s(THUMB_GAP));
         let list = self.layout().list;
         (height - (list.bottom - list.top)).max(0.0)
@@ -808,7 +755,7 @@ impl PrinterWindow {
         match button {
             Button::Order | Button::Eject => true,
             Button::Remove => !self.selected_pages().is_empty(),
-            Button::Export => PRINTED.with_borrow(|p| !p.pages.is_empty()),
+            Button::Export => !printed_pages::all().is_empty(),
             Button::Previous => at.is_some_and(|i| i > 0),
             Button::Next => at.is_some_and(|i| i + 1 < count),
             _ => self.viewing.is_some(),
@@ -900,7 +847,7 @@ impl PrinterWindow {
     fn show(&mut self, id: Option<usize>) {
         self.pan = None;
         self.invalidate();
-        let page = id.and_then(|n| PRINTED.with_borrow(|p| p.pages.iter().find(|page| page.id == n).cloned()));
+        let page = id.and_then(|n| printed_pages::all().into_iter().find(|page| page.id == n));
 
         if let Some(v) = &self.viewing {
             self.last_view = (v.fit, v.zoom);
@@ -933,7 +880,8 @@ impl PrinterWindow {
     /// order printed.
     fn place(&self) -> (usize, Option<usize>) {
         let id = self.viewing.as_ref().map(|v| v.page.id);
-        PRINTED.with_borrow(|p| (p.pages.len(), id.and_then(|n| p.pages.iter().position(|page| page.id == n))))
+        let pages = printed_pages::all();
+        (pages.len(), id.and_then(|n| pages.iter().position(|page| page.id == n)))
     }
 
     /// Previous and Next: the page printed before or after the one shown,
@@ -943,7 +891,7 @@ impl PrinterWindow {
             return;
         };
 
-        if let Some(id) = PRINTED.with_borrow(|p| p.pages.get(at.checked_add_signed(by)?).map(|page| page.id)) {
+        if let Some(id) = at.checked_add_signed(by).and_then(|i| printed_pages::all().get(i).map(|page| page.id)) {
             self.select_and_show(Some(id));
         }
     }
@@ -1247,7 +1195,7 @@ impl PrinterWindow {
                 draw_bitmap(target, &bitmap, r);
             }
 
-            let label = self.graphics.text(&page_title(number(page)), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
+            let label = self.graphics.text(&page.title(), s(11.0), DWRITE_FONT_WEIGHT_NORMAL, list.right - list.left)?;
             unsafe { brush.SetColor(&ui_color(gray, 1.0)) };
             label.draw(target, brush, ((r.left + r.right - label.width) / 2.0).round(), r.bottom + s(4.0));
         }
@@ -1650,16 +1598,7 @@ impl PrinterWindow {
             return;
         }
 
-        let shown = self.viewing.as_ref().map(|v| v.page.id);
-        let next = match shown {
-            Some(n) if selected.contains(&n) => PRINTED.with_borrow(|p| {
-                let left: Vec<usize> = p.pages.iter().map(|page| page.id).filter(|m| !selected.contains(m)).collect();
-                left.iter().copied().find(|&m| m > n).or(left.last().copied())
-            }),
-            other => other,
-        };
-
-        PRINTED.with_borrow_mut(|p| p.pages.retain(|page| !selected.contains(&page.id)));
+        let next = printed_pages::remove(&selected, self.viewing.as_ref().map(|v| v.page.id));
         self.scroll = self.scroll.min(self.max_scroll());
         self.select_and_show(next);
     }
@@ -1774,13 +1713,13 @@ fn export(hwnd: HWND) {
     let Some(selected) = with_window(|w| w.selected_pages()) else {
         return;
     };
-    let pages: Vec<Rc<Page>> = if selected.is_empty() { PRINTED.with_borrow(|p| p.pages.clone()) } else { selected };
+    let pages: Vec<Rc<Page>> = if selected.is_empty() { printed_pages::all() } else { selected };
 
     if pages.is_empty() {
         return;
     }
 
-    let name = if pages.len() == 1 { page_title(number(&pages[0])) } else { localized("Printout").to_string() };
+    let name = export_name(&pages);
     let Some((path, format)) = file_dialogs::save_file_as(hwnd, "Export…", &[PDF, PNG], &["pdf", "png"], &name) else {
         return;
     };
@@ -1789,20 +1728,6 @@ fn export(hwnd: HWND) {
     if !written {
         crate::show_alerts(hwnd, vec![Alert::new(CANNOT_EXPORT, &path)]);
     }
-}
-
-fn write_pdf(pages: &[Rc<Page>], path: &Path) -> bool {
-    let sheets: Vec<Sheet> = pages.iter().map(|p| p.sheet.clone()).collect();
-    std::fs::write(path, export::pdf(&sheets)).is_ok()
-}
-
-fn write_png(pages: &[Rc<Page>], path: &Path) -> bool {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-
-    pages.iter().all(|page| {
-        let file: PathBuf = if pages.len() > 1 { path.with_file_name(format!("{stem}-{}.png", number(page))) } else { path.to_path_buf() };
-        std::fs::write(&file, export::png(&page.sheet, EXPORT_DPI)).is_ok()
-    })
 }
 
 fn mouse_position(lparam: LPARAM) -> (f32, f32) {

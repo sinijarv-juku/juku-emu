@@ -811,8 +811,7 @@ impl Machine {
     /// The expansion window up to its last byte that is not FFh: empty with
     /// no expansion ROM plugged in.
     pub fn expansion_rom(&self) -> &[u8] {
-        let window = &self.sys.mem[EXP_OFS..SINK_OFS];
-        &window[..window.iter().rposition(|&b| b != 0xFF).map_or(0, |i| i + 1)]
+        expansion::trimmed(&self.sys.mem[EXP_OFS..SINK_OFS])
     }
 
     fn sections(&self) -> Vec<([u8; 4], Vec<u8>)> {

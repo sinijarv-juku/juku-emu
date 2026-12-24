@@ -42,6 +42,21 @@ pub struct Keycap {
     pub bottom: &'static str,
 }
 
+impl Keycap {
+    /// Whether the keycap has `tag` as a legend, in either case: what a host
+    /// key types, or a named key's name (`esc`). A host's hyphen is the
+    /// Juku's minus sign.
+    pub fn says(&self, tag: &str) -> bool {
+        let tag = if tag == "-" { "−".to_string() } else { tag.to_lowercase() };
+
+        match self.legend {
+            Legend::Pair => tag == self.top.to_lowercase() || tag == self.bottom.to_lowercase(),
+            Legend::Blank => false,
+            _ => tag == self.top.to_lowercase(),
+        }
+    }
+}
+
 /// Quarter keys per key.
 pub const QUARTERS: i8 = 4;
 
@@ -201,6 +216,15 @@ mod tests {
 
         let f8 = KEYCAPS.iter().find(|k| k.top == "F8").unwrap();
         assert!(BADGE_X > f8.x + f8.width as i8 && BADGE_X + BADGE_WIDTH as i8 <= RIGHT);
+    }
+
+    #[test]
+    fn a_keycap_says_its_legends() {
+        let says = |top: &str, tag: &str| KEYCAPS.iter().find(|k| k.top == top).unwrap().says(tag);
+        assert!(says("ESC", "esc") && says("←", "←") && says("!", "1") && says("Õ", "õ"));
+        assert!(KEYCAPS.iter().any(|k| k.says("-")));
+        assert!(!says("!", "2") && !says("ESC", "") && !says("CAPS", "LOCK"));
+        assert!(!KEYCAPS.iter().any(|k| k.legend == Blank && (k.says("") || k.says(" "))));
     }
 
     #[test]

@@ -213,7 +213,7 @@
 "Oldest First" = "Vanimad eespool";
 "Newest First" = "Uusimad eespool";
 
-/* Windows only (frontends/windows) */
+/* Not on the Mac */
 "Exit" = "Välju";
 "Settings" = "Seaded";
 "Direct3D 12 is not available." = "Direct3D 12 ei ole saadaval.";
@@ -247,12 +247,15 @@
 "The file types could not be registered." = "Failitüüpe ei saanud registreerida.";
 "Appearance:" = "Välimus:";
 "Same as Windows" = "Nagu Windowsis";
+"Same as System" = "Nagu süsteemis";
 "Light" = "Hele";
 "Dark" = "Tume";
 "Disks have unsaved changes." = "Ketastel on salvestamata muudatusi.";
 "VS Code and other DAP clients connect on port %ld, from this PC only." = "VS Code ja teised DAP-kliendid ühenduvad pordil %ld, ainult sellest arvutist.";
 "Show in Explorer" = "Näita Exploreris";
 "Show Profiles in Explorer" = "Näita profiile Exploreris";
+"Open Folder" = "Ava kaust";
+"Open Profiles Folder" = "Ava profiilide kaust";
 
 /* Menu titles with their underlined letters: "&" marks the letter (spec section 11.3) */
 "&Juku" = "&Juku";
@@ -291,6 +294,7 @@
 "&Save Profile" = "&Salvesta profiil";
 "&Save Profile As…" = "Salvesta profiil &kui…";
 "&Show Profiles in Explorer" = "Näita profiile &Exploreris";
+"&Open Profiles Folder" = "Ava p&rofiilide kaust";
 "&None" = "&Puudub";
 "&Other…" = "&Muu…";
 "&Open Snapshot…" = "&Ava hetktõmmis…";

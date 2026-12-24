@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=juku
+Exec=juku --thumbnail %i %o %s
+MimeType=application/x-juku-snapshot;

@@ -300,7 +300,7 @@ static NSTextField *stripLabel(NSFont *font, NSColor *color)
     NSMutableIndexSet *differing = [NSMutableIndexSet indexSet];
 
     for (NSInteger i = 0; i < [_keyboard keycapCount]; i++) {
-        NSArray<HostKey *> *keys = hostKeysForKeycap([_keyboard keycapAtIndex:i]);
+        NSArray<HostKey *> *keys = hostKeysForKeycap((size_t)i, [_keyboard keycapAtIndex:i]);
         HostKey *tag = nil;
 
         for (HostKey *key in keys) {

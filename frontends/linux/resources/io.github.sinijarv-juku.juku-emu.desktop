@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Juku
+GenericName=Juku E5101 Emulator
+GenericName[et]=Juku E5101 emulaator
+Comment=The Estonian school computer of the late 1980s
+Comment[et]=Eesti kooliarvuti 1980. aastate lõpust
+Exec=juku %f
+Icon=io.github.sinijarv-juku.juku-emu
+Terminal=false
+Categories=System;Emulator;
+Keywords=E5101;E5104;EKDOS;CP/M;8080;
+MimeType=application/x-juku-disk-image;application/x-juku-snapshot;
+StartupWMClass=juku

@@ -16,6 +16,8 @@ test = false
 juku = { path = "../../core" }
 # The debug server (spec §12), called through its Rust API as the core is.
 juku-dap = { path = "../../debugger/dap" }
+# What it shares with the Linux app (spec §2).
+juku-frontend = { path = "../shared" }
 # The `implement` macro, for COM objects of the app's own, names this crate.
 windows-core = "=0.62.2"
 # Matrix3x2 and Vector2, which Direct2D takes (the Keyboard window).

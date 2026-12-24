@@ -15,6 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
+use juku_frontend::settings_form::Appearance;
 use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -79,45 +80,6 @@ struct UahDrawMenuItem {
 /// The system colour index of button text, which the windows crate does
 /// not name in the features the app uses.
 const COLOR_BTNTEXT: SYS_COLOR_INDEX = SYS_COLOR_INDEX(18);
-
-/// Settings → Appearance.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Appearance {
-    /// Windows' setting for apps.
-    System,
-    Light,
-    Dark,
-}
-
-impl Appearance {
-    /// In the order of the Appearance list.
-    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Appearance::System => "Same as Windows",
-            Appearance::Light => "Light",
-            Appearance::Dark => "Dark",
-        }
-    }
-
-    /// The value in Juku.ini; None for the system's.
-    pub fn setting_value(self) -> Option<&'static str> {
-        match self {
-            Appearance::System => None,
-            Appearance::Light => Some("light"),
-            Appearance::Dark => Some("dark"),
-        }
-    }
-
-    pub fn chosen() -> Appearance {
-        match crate::settings::string_setting(crate::settings::APPEARANCE).as_deref() {
-            Some("light") => Appearance::Light,
-            Some("dark") => Appearance::Dark,
-            _ => Appearance::System,
-        }
-    }
-}
 
 thread_local! {
     static DARK: Cell<bool> = const { Cell::new(false) };

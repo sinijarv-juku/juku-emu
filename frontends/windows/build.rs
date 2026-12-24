@@ -34,7 +34,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/Shaders.hlsl");
-    println!("cargo:rerun-if-changed=../shared");
+    println!("cargo:rerun-if-changed=../shared/CRTPasses.h");
+    println!("cargo:rerun-if-changed=../shared/CRTShared.h");
     println!("cargo:rerun-if-changed=resources");
     println!("cargo:rerun-if-changed=../macos/resources/Info.plist");
     println!("cargo:rerun-if-changed=../../VERSION");

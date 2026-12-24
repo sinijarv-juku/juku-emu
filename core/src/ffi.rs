@@ -4,6 +4,7 @@
 //! All functions must be called from the emulation thread, except
 //! `juku_audio_pull` and `juku_audio_fill`, which the audio thread may call.
 
+use core::ffi::{CStr, c_char};
 use core::ptr;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use crate::crt::{self, CrtSettings, CrtUniforms, TubeMargins};
 use crate::floppy::Disk;
 use crate::machine::Machine;
 use crate::printer::{self, Sheet};
+use crate::snapshot::meta::{self, Meta};
 use crate::snapshot::{self, SnapshotError};
 use crate::video::Frame;
 
@@ -114,6 +116,29 @@ pub unsafe extern "C" fn juku_expansion_check(data: *const u8, len: usize) -> i3
         return -1;
     }
     expansion_result(crate::expansion::check(unsafe { core::slice::from_raw_parts(data, len) }))
+}
+
+/// Whether a ROM file is the one in the window that `juku_expansion_rom`
+/// gave (`expansion::matches`).
+///
+/// # Safety
+/// `data` and `window` must point to `len` and `window_len` readable bytes
+/// (or be NULL).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_expansion_matches(data: *const u8, len: usize, window: *const u8, window_len: usize) -> bool {
+    unsafe { crate::expansion::matches(bytes(data, len), bytes(window, window_len)) }
+}
+
+/// Writes a ROM file for the window that `juku_expansion_rom` gave
+/// (`expansion::file`) to `out`. Returns its length; if it is more than
+/// `capacity`, nothing is written.
+///
+/// # Safety
+/// `window` must point to `len` readable bytes (or be NULL), and `out` be
+/// null or valid for `capacity` bytes of writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_expansion_file(window: *const u8, len: usize, out: *mut u8, capacity: usize) -> usize {
+    unsafe { copy_out(&crate::expansion::file(bytes(window, len)), out, capacity) }
 }
 
 /// Plugs in an expansion ROM and cold-starts the machine. Returns as
@@ -600,6 +625,17 @@ pub unsafe extern "C" fn juku_keycap(index: usize, out: *mut JukuKeycap) -> bool
     true
 }
 
+/// Whether keycap `index` has `tag`, NUL-terminated UTF-8, as a legend
+/// (`Keycap::says`).
+///
+/// # Safety
+/// `tag` must be a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_keycap_says(index: usize, tag: *const c_char) -> bool {
+    let tag = unsafe { CStr::from_ptr(tag) }.to_str();
+    crate::keyboard::layout::KEYCAPS.get(index).zip(tag.ok()).is_some_and(|(k, tag)| k.says(tag))
+}
+
 /// Sets a keyboard DIP switch bank: `bank` 4 or 5 (the port B bit it is read
 /// on); bit n = switch on column 8 + n is ON.
 ///
@@ -902,6 +938,72 @@ pub unsafe extern "C" fn juku_snapshot_section(
             0
         }
         Err(e) => snapshot_error(e),
+    }
+}
+
+/// UTF-8 text that something else holds; NULL for none.
+#[repr(C)]
+pub struct JukuText {
+    pub text: *const u8,
+    pub len: usize,
+}
+
+impl JukuText {
+    fn new(text: Option<&str>) -> JukuText {
+        JukuText { text: text.map_or(ptr::null(), str::as_ptr), len: text.map_or(0, str::len) }
+    }
+
+    /// The text; None for NULL, or if it is not UTF-8.
+    ///
+    /// # Safety
+    /// `text` must be NULL or point to `len` readable bytes, for `'a`.
+    unsafe fn get<'a>(&self) -> Option<&'a str> {
+        (!self.text.is_null()).then(|| unsafe { bytes(self.text, self.len) }).and_then(|text| str::from_utf8(text).ok())
+    }
+}
+
+/// `snapshot::meta::Meta`.
+#[repr(C)]
+pub struct JukuSnapshotMeta {
+    pub app: JukuText,
+    pub saved: JukuText,
+    pub rom: JukuText,
+    pub expansion: JukuText,
+    pub disks: [JukuText; meta::DRIVES],
+}
+
+/// Writes a snapshot's `meta` section (`Meta::section`) to `out`. Returns its
+/// length; if it is more than `capacity`, nothing is written.
+///
+/// # Safety
+/// `meta` must be valid for reads, its texts NULL or valid for their
+/// lengths, and `out` null or valid for `capacity` bytes of writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_snapshot_meta_write(meta: *const JukuSnapshotMeta, out: *mut u8, capacity: usize) -> usize {
+    let m = unsafe { &*meta };
+    let meta = unsafe {
+        Meta { app: m.app.get(), saved: m.saved.get(), rom: m.rom.get(), expansion: m.expansion.get(), disks: m.disks.each_ref().map(|d| d.get()) }
+    };
+    unsafe { copy_out(&meta.section(), out, capacity) }
+}
+
+/// Reads a snapshot's `meta` section (`Meta::parse`) into `out`, whose texts
+/// point into `data`.
+///
+/// # Safety
+/// `data` must be NULL or point to `len` readable bytes, and `out` be valid
+/// for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn juku_snapshot_meta_read(data: *const u8, len: usize, out: *mut JukuSnapshotMeta) {
+    let meta = Meta::parse(unsafe { bytes(data, len) });
+    unsafe {
+        out.write(JukuSnapshotMeta {
+            app: JukuText::new(meta.app),
+            saved: JukuText::new(meta.saved),
+            rom: JukuText::new(meta.rom),
+            expansion: JukuText::new(meta.expansion),
+            disks: meta.disks.map(JukuText::new),
+        });
     }
 }
 

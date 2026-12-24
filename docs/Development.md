@@ -41,8 +41,21 @@ names a nightly by its date, so that every build uses the same compiler,
 and `rustup` fetches it, with `rust-src`, on the first build. Moving to a
 newer one is a change of that date, in juku-sdk's too.
 
+On Linux, `build-linux.sh` takes the same `debug` and `dist` too. It
+makes `target/linux/bin/juku`, with its desktop entry, icon and file types
+in `target/linux/share`; `dist` packs them as a `.tar.gz` and a `.deb`,
+for this computer's processor (spec §13). `cargo build -p juku-linux` is
+enough while working on the app, and `cargo test -p juku-linux` runs its
+tests. On Ubuntu 24.04 or later they need these packages:
+
+```sh
+sudo apt install build-essential pkg-config git libgtk-4-dev libpulse-dev glslang-tools spirv-cross
+```
+
 The Rust code is one Cargo workspace: `core/` is the emulation core,
-`debugger/dap/` the debug server, `frontends/windows/` the Windows app.
+`debugger/dap/` the debug server, `frontends/windows/` the Windows app,
+`frontends/linux/` the Linux one, and `frontends/shared/` what those two
+share (the crate `juku-frontend`).
 The macOS app is Objective-C, in `frontends/macos/`. Cargo's output goes
 to `target/cargo`.
 
@@ -126,7 +139,7 @@ harm.
 ## Tests
 
 ```sh
-cargo test                                            # the core and the debug server
+cargo test                                            # the core, the debug server and juku-frontend
 cargo test -p juku --test boot                        # one test file of the core
 cargo test -p juku --test cpu_exercisers -- --ignored # 8080EXM, about 20 s
 JUKU_TEST_DISKS=<folder> cargo test -p juku           # with the disk tests
@@ -193,19 +206,20 @@ python3 tools/monitor_geometry.py
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the tests and builds both
-apps on every push to `main` and every pull request, except one that
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests and builds the
+three apps on every push to `main` and every pull request, except one that
 changes only documentation (Markdown files and `docs/`): on a macOS runner
 `cargo test`, `./build.sh dist` and `./build.sh dist x86_64`, and the tests
 again for Intel (`cargo test --target x86_64-apple-darwin`) under Rosetta 2
 when the runner has it; on a Windows runner `cargo test` and `build.cmd
-dist`, whose zip and installer are kept as the run's artifacts.
-Neither is signed. To run it anyway, start it by hand:
+dist`; and on Ubuntu 24.04 runners, x64 and ARM, `cargo test`, the Linux
+app's tests and `./build-linux.sh dist`. The Windows zip and installer and
+the Linux packages are kept as the run's artifacts, unsigned. To run it anyway, start it by hand:
 `gh workflow run CI`.
 
 ## Debugging Juku programs
 
-Juku is a debug server, on macOS and Windows: it speaks the Debug Adapter
+Juku is a debug server: it speaks the Debug Adapter
 Protocol (DAP) on `127.0.0.1`, port 5104, and VS Code connects to it
 through juku-sdk's extension. A program can be launched from VS Code, stopped, stepped by
 source line or by instruction, and its registers, memory, ports and
@@ -216,7 +230,7 @@ messages, and watchpoints stop on a symbol's or a port's reads and writes.
    [juku-sdk](https://github.com/sinijarv-juku/juku-sdk):
 
    ```sh
-   ./build.sh install                                   # juku-asm and the other commands
+   cargo xtask install                                  # juku-asm and the other commands
    python3 vscode/package.py && code --install-extension target/juku.vsix
    ```
 
@@ -257,11 +271,16 @@ messages, and watchpoints stop on a symbol's or a port's reads and writes.
    is `DebuggerPort` in `%LOCALAPPDATA%\Juku\Juku.ini`, under
    `[Settings]`, changed while Juku is not running.
 
+   On Linux it starts `juku` from the PATH, or the one its `juku.app`
+   setting names, such as `/path/to/juku-emu/target/linux/bin/juku`, and a
+   Juku already running takes the port as on Windows. The port is
+   `DebuggerPort` in `~/.config/juku/Juku.ini`.
+
 The extension's
 [README](https://github.com/sinijarv-juku/juku-sdk/blob/main/vscode/README.md)
 has the launch and attach settings, expressions and watchpoints; the
-server is described in [Emulator_spec.md](Emulator_spec.md) §12, and the
-Windows app's part of it in §11.8.
+server is described in [Emulator_spec.md](Emulator_spec.md) §12, the
+Windows app's part of it in §11.8 and the Linux app's in §13.
 
 ## Versions
 
@@ -278,7 +297,7 @@ compatibility with earlier ones. Releases are tagged `vX.Y.Z`; the spec's
 2. Commit the version without `-dev`, `build: bump the version to X.Y.Z`,
    tag it `vX.Y.Z` and push both. The tag runs
    `.github/workflows/release.yml`, which builds the Windows zip and
-   installer and makes a draft release with them, its notes with a TODO
+   installer and the Linux packages and makes a draft release with them, its notes with a TODO
    in place of the changes since the previous release.
 3. On the Mac, build, sign and notarize the two disk images, Apple
    silicon's and Intel's, and add them to the draft:

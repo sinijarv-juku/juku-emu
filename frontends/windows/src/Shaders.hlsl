@@ -6,7 +6,7 @@
 #include "../../shared/CRTShared.h"
 #include "../../shared/CRTPasses.h"
 
-ConstantBuffer<CRTUniforms> u : register(b0);
+cbuffer Uniforms : register(b0) { CRTUniforms u; };
 
 // Every pass gets the same table of four views and uses the ones it needs;
 // the others are null.

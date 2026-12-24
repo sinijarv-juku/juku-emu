@@ -66,38 +66,63 @@ static NSString *snapshotError(int32_t code)
     }
 }
 
-// The `meta` section: UTF-8 lines of key=value, readable on any platform.
-// Keys: app (name and version), saved (UTC, ISO 8601), rom (a bundled ROM's
-// name or the ROM file's name), and expansion, disk0 and disk1 (file
-// names). Paths are left out: they are of no use on another computer and
-// tell more about the user than a shared file should.
-static NSData *snapshotMeta(NSDictionary<NSString *, NSString *> *values)
+// What a snapshot's `meta` section says (spec §6.8), nil for what it does
+// not. The core writes and reads the section.
+@interface SnapshotMeta: NSObject
+@property(nonatomic, copy) NSString *app;           // name and version
+@property(nonatomic, copy) NSString *saved;         // UTC, ISO 8601
+@property(nonatomic, copy) NSString *rom;           // a bundled ROM's name or the ROM file's name
+@property(nonatomic, copy) NSString *expansion;     // the ROM file's name
+@property(nonatomic, copy) NSArray *diskNames;      // an NSString per drive, or NSNull
+@end
+
+@implementation SnapshotMeta
+@end
+
+static NSData *snapshotMetaSection(SnapshotMeta *meta)
 {
-    NSMutableString *text = [NSMutableString string];
-    NSCharacterSet *newlines = [NSCharacterSet newlineCharacterSet];
+    // The texts, held until the core has copied them.
+    NS_VALID_UNTIL_END_OF_SCOPE NSMutableArray<NSData *> *held = [NSMutableArray array];
+    JukuText (^text)(id) = ^(id string) {
+        if (![string isKindOfClass:[NSString class]]) {
+            return (JukuText){NULL, 0};
+        }
 
-    for (NSString *key in [[values allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-        NSString *value = [[values[key] componentsSeparatedByCharactersInSet:newlines] componentsJoinedByString:@" "];
-        [text appendFormat:@"%@=%@\n", key, value];
-    }
-
-    return [text dataUsingEncoding:NSUTF8StringEncoding];
+        // With a NUL after it, so that an empty text is not NULL.
+        NSMutableData *data = [[string dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES] mutableCopy];
+        size_t len = [data length];
+        [data increaseLengthBy:1];
+        [held addObject:data];
+        return (JukuText){[data bytes], len};
+    };
+    JukuSnapshotMeta m = {
+        .app = text([meta app]),
+        .saved = text([meta saved]),
+        .rom = text([meta rom]),
+        .expansion = text([meta expansion]),
+        .disks = {text([meta diskNames][0]), text([meta diskNames][1])},
+    };
+    NSMutableData *section = [NSMutableData dataWithLength:juku_snapshot_meta_write(&m, NULL, 0)];
+    juku_snapshot_meta_write(&m, [section mutableBytes], [section length]);
+    return section;
 }
 
-static NSDictionary<NSString *, NSString *> *parseSnapshotMeta(NSData *data)
+// `section` may be nil, for a snapshot without one.
+static SnapshotMeta *parseSnapshotMeta(NSData *section)
 {
-    NSMutableDictionary<NSString *, NSString *> *values = [NSMutableDictionary dictionary];
-    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-
-    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-        NSRange equals = [line rangeOfString:@"="];
-
-        if (equals.location != NSNotFound) {
-            values[[line substringToIndex:equals.location]] = [line substringFromIndex:NSMaxRange(equals)];
-        }
-    }
-
-    return values;
+    NS_VALID_UNTIL_END_OF_SCOPE NSData *held = section;
+    JukuSnapshotMeta m;
+    juku_snapshot_meta_read([held bytes], [held length], &m);
+    NSString *(^string)(JukuText) = ^NSString *(JukuText text) {
+        return text.text ? [[NSString alloc] initWithBytes:text.text length:text.len encoding:NSUTF8StringEncoding] : nil;
+    };
+    SnapshotMeta *meta = [[SnapshotMeta alloc] init];
+    [meta setApp:string(m.app)];
+    [meta setSaved:string(m.saved)];
+    [meta setRom:string(m.rom)];
+    [meta setExpansion:string(m.expansion)];
+    [meta setDiskNames:@[string(m.disks[0]) ?: [NSNull null], string(m.disks[1]) ?: [NSNull null]]];
+    return meta;
 }
 
 // Section `tag` of a snapshot file, or nil.
@@ -117,19 +142,6 @@ static NSData *snapshotSection(NSData *file, const char *tag)
 static NSString *romMetaName(NSString *setting)
 {
     return isSystemRomFile(setting) ? [setting lastPathComponent] : setting;
-}
-
-// An expansion ROM as a snapshot stores it: without its trailing FFh.
-static NSData *trimmedExpansion(NSData *image)
-{
-    const uint8_t *bytes = [image bytes];
-    NSUInteger len = [image length];
-
-    while (len > 0 && bytes[len - 1] == 0xFF) {
-        len--;
-    }
-
-    return [image subdataWithRange:NSMakeRange(0, len)];
 }
 
 // The path of a ROM file that `matches`: one of `candidates`, one kept
@@ -202,26 +214,15 @@ static NSString *systemRomSetting(NSData *rom, NSString *name, NSString *path)
 }
 
 // The ExpansionROM setting for a snapshot's expansion window (not empty):
-// the user's file with the same program, or a kept copy. A copy is padded
-// with FFh to the length in its program header, so that it passes the check
-// again. `path` is the file it came from, if this Mac knows it.
+// the user's file with the same program, or a kept copy. `path` is the file
+// it came from, if this Mac knows it.
 static NSString *expansionRomSetting(NSData *window, NSString *name, NSString *path)
 {
-    NSMutableData *image = [window mutableCopy];
-
-    if ([image length] >= 7) {
-        const uint8_t *header = [image bytes];
-        NSUInteger declared = header[5] | (NSUInteger)header[6] << 8;
-
-        while ([image length] < declared) {
-            uint8_t ff = 0xFF;
-            [image appendBytes:&ff length:1];
-        }
-    }
-
+    NSMutableData *image = [NSMutableData dataWithLength:juku_expansion_file([window bytes], [window length], NULL, 0)];
+    juku_expansion_file([window bytes], [window length], [image mutableBytes], [image length]);
     NSArray *candidates = @[path ?: @"", settingString(kSettingExpansionRom) ?: @"", settingString(kSettingExpansionRomFile) ?: @""];
     return keptRomFile(image, name ?: @"Expansion ROM", candidates, ^BOOL(NSData *file) {
-        return [trimmedExpansion(file) isEqualToData:window];
+        return juku_expansion_matches([file bytes], [file length], [window bytes], [window length]);
     });
 }
 

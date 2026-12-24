@@ -1,4 +1,4 @@
-# Tests and builds both apps on every push to main and every pull request,
+# Tests and builds the three apps on every push to main and every pull request,
 # except one that changes only documentation (docs/Development.md,
 # "Continuous integration"). The Mac app is built as
 # for other Macs, for Apple silicon and for Intel, unsigned: releases are
@@ -48,6 +48,35 @@ jobs:
           else
             echo "::notice::This runner has no Rosetta 2: the Intel tests did not run"
           fi
+
+  # On the oldest Ubuntu the package is for, so that it asks for no newer
+  # libraries than that has (spec §13).
+  linux:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: Libraries and shader tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libpulse-dev glslang-tools spirv-cross
+      - name: Tests
+        run: |
+          cargo test --locked
+          cargo test --locked -p juku-linux
+      - name: Build
+        run: ./build-linux.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            target/Juku-*-linux-*.deb
+            target/Juku-*-linux-*.tar.gz
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2025

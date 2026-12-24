@@ -1,0 +1,28 @@
+# The Linux front-end: GTK 4, with the CRT display drawn with OpenGL in a
+# GtkGLArea. It builds on Linux only, named with -p; the profiles are the
+# workspace's (the root Cargo.toml).
+
+[package]
+name = "juku-linux"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "juku"
+path = "src/main.rs"
+
+[dependencies]
+juku = { path = "../../core" }
+# The debug server (spec §12).
+juku-dap = { path = "../../debugger/dap" }
+# What it shares with the Windows app (spec §2).
+juku-frontend = { path = "../shared" }
+# Answers of dialogs of the app's own; gtk4 brings it anyway.
+futures-channel = "0.3"
+# GTK 4.12 is the first with gtk_gl_area_set_allowed_apis.
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
+# The Keyboard window's key labels, which Pango sets and Cairo draws.
+pangocairo = "0.22"
+# Mouse capture on Wayland, which GTK does not have.
+gdk-wayland = { package = "gdk4-wayland", version = "0.11.5", features = ["wayland_crate"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }

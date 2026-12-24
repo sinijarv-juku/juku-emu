@@ -33,11 +33,11 @@ fn rust_name(name: &str, constant: bool) -> String {
     out
 }
 
-/// The Rust type of a C type: float, simd_floatN or unsigned int.
+/// The Rust type of a C type: float, simd_floatN or uint.
 fn rust_type(c: &str) -> String {
     match c {
         "float" => "f32".into(),
-        "unsigned int" => "u32".into(),
+        "uint" => "u32".into(),
         _ => match c.strip_prefix("simd_float") {
             Some(n) => format!("[f32; {n}]"),
             None => panic!("CRTShared.h: no Rust type for {c}"),

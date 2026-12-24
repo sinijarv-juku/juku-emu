@@ -18,6 +18,9 @@ use juku::machine::CPU_HZ;
 use juku::mouse::{BUTTON_LEFT, BUTTON_RIGHT};
 use juku::{Frame, Machine};
 use juku_dap::{Server, State};
+use juku_frontend::drives::{Alert, DiskDrives};
+use juku_frontend::roms::InstalledRoms;
+use juku_frontend::settings::{self, DEFAULT_MOUSE_SENSITIVITY, MOUSE_SENSITIVITY, SECTION_WINDOW, WINDOW_MAXIMIZED};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
@@ -43,12 +46,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::audio::PRIME;
-use crate::disks::{Alert, DiskDrives};
 use crate::keymap;
 use crate::renderer::{CrtSettings, Renderer, TUBE_ASPECT, TubeMargins, content_size};
-use crate::roms::InstalledRoms;
-use crate::settings::{self, DEFAULT_MOUSE_SENSITIVITY, MOUSE_SENSITIVITY, SECTION_WINDOW, WINDOW_FRAME, WINDOW_MAXIMIZED};
 use crate::strings::localized;
+use crate::tool_window::WINDOW_FRAME;
 
 // Longest stretch of host time emulated in one tick. Longer gaps (window
 // dragged, machine asleep) are dropped instead of caught up.
@@ -460,6 +461,11 @@ impl Emu {
     /// Runs `f` on the drives and the machine they are in.
     pub fn with_disks<R>(&mut self, f: impl FnOnce(&mut DiskDrives, &mut Machine) -> R) -> R {
         f(&mut self.disks, &mut self.machine)
+    }
+
+    /// Runs `f` on the machine, the drives and the record of its ROMs.
+    pub fn with_parts<R>(&mut self, f: impl FnOnce(&mut Machine, &DiskDrives, &mut InstalledRoms) -> R) -> R {
+        f(&mut self.machine, &self.disks, &mut self.roms)
     }
 
     pub fn tick_period(&self) -> f64 {
@@ -1657,7 +1663,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         // why, while the window asks as on quit. If the user ends the
         // session anyway, the changes are lost.
         WM_QUERYENDSESSION => {
-            let changed = with_emu(|emu| (0..crate::disks::DRIVES).any(|d| DiskDrives::changed(&emu.machine, d))).unwrap_or(false);
+            let changed = with_emu(|emu| (0..juku_frontend::drives::DRIVES).any(|d| DiskDrives::changed(&emu.machine, d))).unwrap_or(false);
 
             if !changed {
                 return LRESULT(1);

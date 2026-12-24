@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+    <mime-type type="application/x-juku-disk-image">
+        <comment>Juku disk image</comment>
+        <comment xml:lang="et">Juku kettatõmmis</comment>
+        <generic-icon name="media-floppy"/>
+        <glob pattern="*.juk"/>
+    </mime-type>
+    <mime-type type="application/x-juku-snapshot">
+        <comment>Juku snapshot</comment>
+        <comment xml:lang="et">Juku hetktõmmis</comment>
+        <glob pattern="*.jukusnap"/>
+    </mime-type>
+</mime-info>

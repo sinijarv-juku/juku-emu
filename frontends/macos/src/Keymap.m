@@ -225,27 +225,10 @@ static NSArray<NSString *> *namedHostKey(unsigned short keyCode)
     }
 }
 
-// Whether a key's tag is what the Juku key says: one of its legends, or for
-// the named keys, the key in the same place (Esc for ESC, ← for ←).
-static BOOL tagMatchesKeycap(NSString *tag, unsigned short keyCode, const JukuKeycap *keycap)
-{
-    NSString *top = [NSString stringWithUTF8String:keycap->top];
-    NSString *bottom = [NSString stringWithUTF8String:keycap->bottom];
-
-    switch (keycap->legend) {
-    case JukuLegendPair:
-        tag = [tag isEqualToString:@"-"] ? @"−" : tag;
-        return [tag caseInsensitiveCompare:top] == NSOrderedSame || [tag caseInsensitiveCompare:bottom] == NSOrderedSame;
-    case JukuLegendBlank:
-        return keyCode == kVK_Space;
-    default:
-        return [tag caseInsensitiveCompare:top] == NSOrderedSame;
-    }
-}
-
 // The Mac keys that reach a Juku keycap, in the current input source: the
 // main keys, the ones where the Juku legend says first, then the keypad.
-static NSArray<HostKey *> *hostKeysForKeycap(const JukuKeycap *keycap)
+// `index` is the keycap's in the core's list.
+static NSArray<HostKey *> *hostKeysForKeycap(size_t index, const JukuKeycap *keycap)
 {
     NSMutableArray<HostKey *> *keys = [NSMutableArray array];
     NSMutableArray<HostKey *> *keypad = [NSMutableArray array];
@@ -282,7 +265,9 @@ static NSArray<HostKey *> *hostKeysForKeycap(const JukuKeycap *keycap)
         }
 
         [key setName:named ? named[1] : character];
-        [key setNatural:tagMatchesKeycap([key tag], code, keycap)];
+        // Of the named keys, those in the same place have the legend's name
+        // (Esc for ESC, ← for ←); the space bar has no legend.
+        [key setNatural:code == kVK_Space || juku_keycap_says(index, [[key tag] UTF8String])];
         [keys addObject:key];
     }
 

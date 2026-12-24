@@ -50,6 +50,8 @@ extern JukuMachine     *juku_new(const uint8_t *rom, size_t rom_len, const JukuA
 extern void             juku_free(JukuMachine *m);
 extern void             juku_reset(JukuMachine *m, bool cold);
 extern int32_t          juku_expansion_check(const uint8_t *data, size_t len);   // 0, −1 (size), −2 (no program header)
+extern bool             juku_expansion_matches(const uint8_t *data, size_t len, const uint8_t *window, size_t window_len);   // the ROM file is the window's
+extern size_t           juku_expansion_file(const uint8_t *window, size_t len, uint8_t *out, size_t capacity);   // the window as a ROM file; returns as the pictures
 extern int32_t          juku_expansion_insert(JukuMachine *m, const uint8_t *data, size_t len);   // cold-starts; as check
 extern void             juku_expansion_eject(JukuMachine *m);   // cold-starts
 extern void             juku_set_ram_disk(JukuMachine *m, bool on);   // the RAM disk on the board; a change cold-starts
@@ -95,6 +97,7 @@ typedef struct {
 
 extern size_t           juku_keycap_count(void);
 extern bool             juku_keycap(size_t index, JukuKeycap *out);
+extern bool             juku_keycap_says(size_t index, const char *tag);   // `tag` is one of its legends, in either case
 
 // The keyboard window's picture (core/src/keyboard/drawing.rs): drawing
 // commands in drawing units, which KeyboardView.m replays. A picture call
@@ -225,6 +228,25 @@ extern int32_t          juku_snapshot_load(JukuMachine *m, const uint8_t *data, 
 // 0 with *out NULL if the file has no such section; *out points into data.
 extern int32_t          juku_snapshot_section(const uint8_t *data, size_t len, const uint8_t tag[4],
                                               const uint8_t **out, size_t *out_len);
+
+// UTF-8 text that something else holds; NULL for none.
+typedef struct {
+    const uint8_t *text;
+    size_t         len;
+} JukuText;
+
+// Mirrors `ffi::JukuSnapshotMeta`: what a snapshot's `meta` section says
+// (core/src/snapshot/meta.rs). As read, the texts point into the section.
+typedef struct {
+    JukuText app;
+    JukuText saved;
+    JukuText rom;
+    JukuText expansion;
+    JukuText disks[2];
+} JukuSnapshotMeta;
+
+extern size_t           juku_snapshot_meta_write(const JukuSnapshotMeta *meta, uint8_t *out, size_t capacity);   // as the pictures
+extern void             juku_snapshot_meta_read(const uint8_t *data, size_t len, JukuSnapshotMeta *out);
 
 // The printer (MD §10.7, spec §6.10). Positions are in the sheet's units,
 // 1/1440" across and 1/432" down. A printed sheet the host takes is its

@@ -1,0 +1,28 @@
+/* The Keyboard window's info strip. */
+.key-name { font-size: 1.1em; font-weight: 600; }
+.key-meta { font-size: 0.9em; }
+.key-preview { border-radius: 6px; }
+
+.pill {
+    font-size: 0.75em;
+    font-weight: 700;
+    padding: 1px 9px;
+    border-radius: 99px;
+    border: 1px solid alpha(currentColor, 0.3);
+    color: alpha(currentColor, 0.6);
+}
+
+.pill.on {
+    background: @theme_text_color;
+    border-color: @theme_text_color;
+    color: @theme_bg_color;
+}
+
+/* The Printer window. */
+.page-view { background: #4d4d4d; }
+.page-picture { box-shadow: 0 1px 4px alpha(black, 0.4); }
+.caption { font-size: 0.85em; }
+
+.tile { padding: 5px; border-radius: 6px; }
+.tile.selected { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }
+.printer-icon { background: alpha(currentColor, 0.1); border-radius: 4px; }

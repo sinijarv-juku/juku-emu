@@ -284,6 +284,26 @@ fn c_interface_round_trip() {
     }
 }
 
+#[test]
+fn c_interface_meta() {
+    use juku::ffi::*;
+
+    let text = b"app=Juku 1\ndisk1=b.juk\nrom=ekta37\n";
+    unsafe {
+        let mut meta = std::mem::MaybeUninit::uninit();
+        juku_snapshot_meta_read(text.as_ptr(), text.len(), meta.as_mut_ptr());
+        let meta: JukuSnapshotMeta = meta.assume_init();
+        assert_eq!(std::slice::from_raw_parts(meta.disks[1].text, meta.disks[1].len), b"b.juk");
+        assert!(meta.saved.text.is_null() && meta.expansion.text.is_null() && meta.disks[0].text.is_null());
+
+        let mut out = [0; 64];
+        assert_eq!(juku_snapshot_meta_write(&meta, out.as_mut_ptr(), text.len() - 1), text.len());
+        assert_eq!(out, [0; 64], "it did not fit");
+        assert_eq!(juku_snapshot_meta_write(&meta, out.as_mut_ptr(), out.len()), text.len());
+        assert_eq!(&out[..text.len()], text);
+    }
+}
+
 /// The disk images go into snapshots compressed and come back as they were.
 #[test]
 fn disk_images_compress() {

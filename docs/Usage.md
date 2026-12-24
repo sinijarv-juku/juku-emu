@@ -1,11 +1,11 @@
 # Using Juku
 
-This guide covers the emulator's menus, windows and settings. The Mac and
-Windows versions work the same way and have the same menus. Where they
-differ, the guide says so.
+This guide covers the emulator's menus, windows and settings. The Mac,
+Windows and Linux versions work the same way and have the same menus.
+Where they differ, the guide says so.
 
-On Windows, the left Alt key does what the Command key (⌘) does on the
-Mac: ⌘K on the Mac is Alt+K on Windows. All shortcuts are listed in
+On Windows and Linux, the left Alt key does what the Command key (⌘) does
+on the Mac: ⌘K on the Mac is Alt+K there. All shortcuts are listed in
 [Keyboard shortcuts](#keyboard-shortcuts) at the end.
 
 - [Getting started](#getting-started)
@@ -53,7 +53,7 @@ for each, titled with the name of the disk in it.
 | Swap Disks | Exchanges the disks in A: and B:. |
 
 You can also drag a disk image onto the Juku window. It goes in A:, or
-in B: if you hold Option (Mac) or Alt (Windows) as you drop it.
+in B: if you hold Option (Mac) or Alt (Windows and Linux) as you drop it.
 
 Juku reads `.juk` images and raw sector images named `.img`, `.dsk` or
 `.cpm`, of 800 KB (double-sided) or 400 KB (single-sided).
@@ -93,7 +93,7 @@ Keyboard window shows the Juku keyboard:
 - Keys go down as you type, so you can see what the Juku receives.
 - Where the key to press on your keyboard is not the one the Juku key's
   legend suggests, a blue tag on the Juku key names it. The Mac Keys
-  menu (PC Keys on Windows) shows the tags where different, on all keys
+  menu (PC Keys on Windows and Linux) shows the tags where different, on all keys
   or on none.
 - Point at a key to see the keys for it on your keyboard, below the
   picture.
@@ -110,7 +110,7 @@ the keyboard from it, so you can keep typing while it is open.
 
 When a program that uses the Juku mouse is running, click in the Juku
 window to capture the mouse. The pointer disappears and your mouse moves
-the Juku's. Press ⌘M (Alt+M on Windows) to release it. Switching to
+the Juku's. Press ⌘M (Alt+M on Windows and Linux) to release it. Switching to
 another app also releases it.
 
 Input → Capture Mouse captures and releases the mouse at any time.
@@ -122,7 +122,7 @@ Juku emulates an Epson FX-800 dot matrix printer on the Juku's user
 port. It prints on A4 sheets at the speed of the real printer.
 
 To see the printer, choose Window → Printer on the Mac or View → Printer
-on Windows (⇧⌘P or Alt+Shift+P). The window shows the sheet coming out
+on Windows and Linux (⇧⌘P or Alt+Shift+P). The window shows the sheet coming out
 of the printer as it prints.
 
 ![The Printer window printing an EKDOS help file, with one printed page in the list](images/printer.png)
@@ -180,12 +180,12 @@ first.
 - Click a page to view it in place of the printer. Click the printer at
   the top of the list to go back to it.
 - Use the bar above a page to go to the previous or next page, zoom in
-  and out, and fit the page or its width to the window. The left and
-  right arrow keys also turn the pages.
-- Command-click (Ctrl-click on Windows) or Shift-click selects several
+  and out, and fit the page or its width to the window. On the Mac, the
+  left and right arrow keys also turn the pages.
+- Command-click (Ctrl-click on Windows and Linux) or Shift-click selects several
   pages.
 - Export… saves the selected pages as one PDF file or as PNG pictures at
-  300 dpi. With no page selected, the button is Export All… and saves
+  300 dpi. On Linux its menu has the two formats. With no page selected, the button is Export All… and saves
   every page.
 - Remove deletes the selected pages from the list.
 
@@ -200,14 +200,15 @@ Effects (⌘E or Alt+E) turns the monitor off and shows the Juku's pixels
 as they are.
 
 - **Window size:** the View menu sets the window to 1×, 1.5×, 2×, 2.5×
-  or 3×. You can also resize the window by dragging its edge.
+  or 3×. A size too large for your screen is gray. You can also resize
+  the window by dragging its edge.
 - **Zoom:** Zoom In and Zoom Out (⌘+ and ⌘−) step through how much of
   the monitor you see: the tube only, the screen, the screen and the
   bezel, the screen and the badge, or the whole monitor.
 - **Real Size** (⌘0) fills the screen with the monitor shown at the size
   of the real one. Choose it again to go back.
 - **Full screen:** View → Enter Full Screen (⌃⌘F on the Mac, Alt+Enter
-  on Windows).
+  on Windows and Linux).
 
 The monitor's controls, its plastic and the room around it are set in
 [Settings → Display](#display).
@@ -238,10 +239,12 @@ with Profile is on when you save a profile, choosing it sets the zoom
 too. Raster does this.
 
 Your profiles are `.jukucrt` files, in `~/Library/Application
-Support/Juku/CRT Profiles` on the Mac and in
-`%LOCALAPPDATA%\Juku\CRT Profiles` on Windows. Show Profiles in Finder
-(Show Profiles in Explorer on Windows) opens the folder. Rename or
-delete profiles there. A profile file works on both systems, so you can
+Support/Juku/CRT Profiles` on the Mac, in
+`%LOCALAPPDATA%\Juku\CRT Profiles` on Windows and in
+`~/.local/share/juku/CRT Profiles` on Linux. Show Profiles in Finder
+(Show Profiles in Explorer on Windows, Open Profiles Folder on Linux)
+opens the folder. Rename or
+delete profiles there. A profile file works on all three systems, so you can
 share it.
 
 ## The machine
@@ -283,7 +286,7 @@ ROMs in use. Opening it later puts the machine back exactly as it was.
   file of its own.
 
 If a disk in a drive has unsaved changes, Juku asks about it before
-opening a snapshot. Finder and Explorer show the Juku screen saved in a
+opening a snapshot. Finder, Explorer and GNOME's Files show the Juku screen saved in a
 snapshot as its icon.
 
 A snapshot saved by another version of Juku may not open.
@@ -299,7 +302,7 @@ General, Display, Sound and Machine. Changes take effect at once.
 |---|---|
 | Mouse Speed | How fast the Juku mouse moves when you move yours. |
 | Language | English or Estonian (Eesti), or the system's language. Takes effect the next time Juku starts. |
-| Appearance | Windows only: light or dark windows, or the same as Windows. |
+| Appearance | Windows and Linux only: light or dark windows, or the same as the system. |
 | Files | Windows only: Register File Types makes Explorer open `.juk` disk images and `.jukusnap` snapshots in Juku and show snapshots' pictures. The installer does this for you; the button is for the zip version. |
 
 ### Display
@@ -366,7 +369,7 @@ The monitor and the room:
 
 ## Keyboard shortcuts
 
-| Command | Mac | Windows |
+| Command | Mac | Windows and Linux |
 |---|---|---|
 | Reset | ⌘R | Alt+R |
 | Power Cycle | ⇧⌘R | Alt+Shift+R |
@@ -386,6 +389,6 @@ The monitor and the room:
 | Full screen | ⌃⌘F | Alt+Enter |
 | Settings | ⌘, | Alt+, |
 
-On Windows, Alt+D, A, R opens Disks → A: → Recent Images: press Alt+D,
+On Windows and Linux, Alt+D, A, R opens Disks → A: → Recent Images: press Alt+D,
 then A, then R. In full screen, where the menu bar is hidden, press F10
 instead of Alt+D: F10, D, A, R.

@@ -213,7 +213,7 @@
 "Oldest First" = "Oldest First";
 "Newest First" = "Newest First";
 
-/* Windows only (frontends/windows) */
+/* Not on the Mac */
 "Exit" = "Exit";
 "Settings" = "Settings";
 "Direct3D 12 is not available." = "Direct3D 12 is not available.";
@@ -247,12 +247,15 @@
 "The file types could not be registered." = "The file types could not be registered.";
 "Appearance:" = "Appearance:";
 "Same as Windows" = "Same as Windows";
+"Same as System" = "Same as System";
 "Light" = "Light";
 "Dark" = "Dark";
 "Disks have unsaved changes." = "Disks have unsaved changes.";
 "VS Code and other DAP clients connect on port %ld, from this PC only." = "VS Code and other DAP clients connect on port %ld, from this PC only.";
 "Show in Explorer" = "Show in Explorer";
 "Show Profiles in Explorer" = "Show Profiles in Explorer";
+"Open Folder" = "Open Folder";
+"Open Profiles Folder" = "Open Profiles Folder";
 
 /* Menu titles with their underlined letters: "&" marks the letter (spec section 11.3) */
 "&Juku" = "&Juku";
@@ -291,6 +294,7 @@
 "&Save Profile" = "&Save Profile";
 "&Save Profile As…" = "Save Profile &As…";
 "&Show Profiles in Explorer" = "Show Profiles in &Explorer";
+"&Open Profiles Folder" = "&Open Profiles Folder";
 "&None" = "&None";
 "&Other…" = "&Other…";
 "&Open Snapshot…" = "&Open Snapshot…";

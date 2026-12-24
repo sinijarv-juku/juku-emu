@@ -38,7 +38,8 @@ pub struct AudioRing {
 
 impl AudioRing {
     /// A ring for `sample_rate` Hz. After an underrun, output resumes once
-    /// `prime` frames are buffered, which sets the steady-state latency.
+    /// `prime` frames are buffered, which sets the steady-state latency. With
+    /// 0 there is no wait, and no frame is ever skipped.
     pub fn new(sample_rate: u32, prime: usize) -> AudioRing {
         AudioRing {
             buf: (0..RING_SIZE).map(|_| AtomicU64::new(0)).collect(),
@@ -67,17 +68,24 @@ impl AudioRing {
 
     /// Consumer: fills `left` and `right`, as many frames as the shorter
     /// holds, padding with silence on underrun. Returns the number of real
-    /// frames delivered.
+    /// frames delivered. When output resumes, what is queued beyond `prime` is
+    /// skipped: a producer that was late catches up at once, and its frames
+    /// would otherwise stay queued as latency.
     pub fn pull(&self, left: &mut [f32], right: &mut [f32]) -> usize {
         let len = left.len().min(right.len());
         let (left, right) = (&mut left[..len], &mut right[..len]);
-        let t = self.tail.load(Ordering::Relaxed);
-        let avail = self.head.load(Ordering::Acquire) - t;
+        let mut t = self.tail.load(Ordering::Relaxed);
+        let mut avail = self.head.load(Ordering::Acquire) - t;
         if !self.primed.load(Ordering::Relaxed) {
             if avail < self.prime {
                 left.fill(0.0);
                 right.fill(0.0);
                 return 0;
+            }
+            if self.prime > 0 {
+                let kept = avail.min(self.prime.max(len));
+                t += avail - kept;
+                avail = kept;
             }
             self.primed.store(true, Ordering::Relaxed);
         }
@@ -319,15 +327,31 @@ mod tests {
         r.push(1.0, -1.0);
         assert_eq!(r.pull(&mut left, &mut right), 0, "not primed yet");
         assert_eq!((left, right), ([0.0; 3], [0.0; 3]));
-        for _ in 0..4 {
+        for _ in 0..3 {
             r.push(2.0, -2.0);
         }
         assert_eq!(r.pull(&mut left, &mut right), 3);
         assert_eq!((left, right), ([1.0, 2.0, 2.0], [-1.0, -2.0, -2.0]));
-        assert_eq!(r.pull(&mut left, &mut right), 2);
-        assert_eq!((left, right), ([2.0, 2.0, 0.0], [-2.0, -2.0, 0.0]));
+        assert_eq!(r.pull(&mut left, &mut right), 1);
+        assert_eq!((left, right), ([2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]));
         r.push(3.0, -3.0);
         assert_eq!(r.pull(&mut left, &mut right), 0, "re-primes after underrun");
+    }
+
+    #[test]
+    fn ring_resumes_with_no_more_than_its_prime() {
+        let r = AudioRing::new(48_000, 4);
+        let (mut left, mut right) = ([0.0f32; 2], [0.0f32; 2]);
+        for i in 1..=10 {
+            r.push(i as f32, 0.0);
+        }
+        assert_eq!(r.pull(&mut left, &mut right), 2);
+        assert_eq!(left, [7.0, 8.0], "the last four frames are kept");
+        for i in 11..=20 {
+            r.push(i as f32, 0.0);
+        }
+        assert_eq!(r.pull(&mut left, &mut right), 2);
+        assert_eq!(left, [9.0, 10.0], "nothing is skipped while it plays");
     }
 
     #[test]

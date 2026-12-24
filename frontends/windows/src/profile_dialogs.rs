@@ -1,15 +1,8 @@
-//! CRT profiles (spec §6.9, frontends/macos/src/Profiles.m): the picture's
-//! settings, all but CRT Effects, kept as small INI files that any platform's
-//! Juku reads. The bundled ones are in the executable and are
-//! read-only: choosing one always gives its own values. The user's own are
-//! in `%LOCALAPPDATA%\Juku\CRT Profiles`, which Show Profiles in Explorer
-//! opens; a file's name is its profile's. Default is the bundled profile the
-//! CRT settings' defaults come from. The files' format is the core's
-//! (`juku::crt::profile`).
+//! The CRT profiles' dialogs (spec §6.9, frontends/macos/src/Profiles.m):
+//! Save, Save As… and Show Profiles in Explorer. The profiles themselves are
+//! frontends/shared/src/profiles.rs's.
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
+use juku_frontend::profiles;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateFontIndirectW, DeleteObject, GetObjectW, HDC, HFONT, HGDIOBJ, LOGFONTW, SetBkColor, SetTextColor};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,274 +15,38 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::disks::{self, Alert};
-use crate::theme::{self, ControlKind};
-use crate::renderer::ZOOM_LEVELS;
-use crate::settings::{self, SECTION_SETTINGS};
 use crate::strings::{format, localized};
-use juku::crt::profile::{BASE, NUMBERS, number_text, parse};
-pub use juku::crt::profile::Values;
-
-pub const EXTENSION: &str = "jukucrt";
-const DEFAULT: &str = "Default";
-
-/// The bundled profiles, by name, Default first, then the others in name
-/// order, as the Mac lists its bundle's (resources/crt-profiles).
-const BUNDLED: [(&str, &str); 4] = [
-    (DEFAULT, include_str!("../../../resources/crt-profiles/Default.jukucrt")),
-    ("Classroom", include_str!("../../../resources/crt-profiles/Classroom.jukucrt")),
-    ("Night", include_str!("../../../resources/crt-profiles/Night.jukucrt")),
-    ("Raster", include_str!("../../../resources/crt-profiles/Raster.jukucrt")),
-];
-
-/// The settings of a profile's numbers, in the core's `NUMBERS` order.
-const NUMBER_SETTINGS: [&str; NUMBERS.len()] = [
-    settings::CRT_BRIGHTNESS,
-    settings::CRT_CONTRAST,
-    settings::CRT_H_POSITION,
-    settings::CRT_V_POSITION,
-    settings::CRT_H_SIZE,
-    settings::CRT_V_SIZE,
-    settings::CRT_H_LINEARITY,
-    settings::CRT_V_LINEARITY,
-    settings::CRT_PINCUSHION,
-    settings::CRT_SCANLINES,
-    settings::CRT_GLOW,
-    settings::CRT_ROOM,
-];
-
-/// The value of the number setting `setting` in `values`.
-pub fn number(values: &Values, setting: &str) -> f64 {
-    NUMBER_SETTINGS.iter().position(|&s| s == setting).map_or(0.0, |i| values.numbers[i])
-}
-
-pub struct Profile {
-    pub name: String, // the file's name without its extension
-    pub bundled: bool,
-    pub values: Values,
-}
-
-impl Profile {
-    /// The name to show: a bundled profile's in the UI's language.
-    pub fn title(&self) -> String {
-        if self.bundled { localized(&self.name).to_string() } else { self.name.clone() }
-    }
-}
-
-/// The bundled profiles, Default first.
-pub fn bundled() -> &'static [Profile] {
-    static PROFILES: OnceLock<Vec<Profile>> = OnceLock::new();
-    PROFILES.get_or_init(|| {
-        let defaults = parse(BUNDLED[0].1, &BASE).unwrap_or(BASE);
-        BUNDLED
-            .iter()
-            .filter_map(|&(name, text)| {
-                let values = if name == DEFAULT { Some(defaults) } else { parse(text, &defaults) };
-                values.map(|values| Profile { name: name.to_string(), bundled: true, values })
-            })
-            .collect()
-    })
-}
-
-/// The Default profile's values: the CRT settings' defaults.
-pub fn defaults() -> Values {
-    bundled()[0].values
-}
-
-/// A bundled profile's name, in either of its forms, compared without case.
-fn is_bundled_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    bundled().iter().any(|p| p.name.to_lowercase() == lower || p.title().to_lowercase() == lower)
-}
-
-/// The user's profiles folder, made if needed; None if it cannot be.
-pub fn folder() -> Option<PathBuf> {
-    let folder = settings::folder()?.join("CRT Profiles");
-    std::fs::create_dir_all(&folder).ok()?;
-    Some(folder)
-}
-
-/// The user's profiles, read now, so files added or changed in Explorer
-/// count at once, in name order. Unreadable files and those with a bundled
-/// profile's name are left out.
-pub fn user_profiles() -> Vec<Profile> {
-    let Some(entries) = folder().and_then(|f| std::fs::read_dir(f).ok()) else {
-        return Vec::new();
-    };
-    let defaults = defaults();
-    let mut list: Vec<Profile> = entries
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let extension = path.extension()?.to_str()?;
-            let name = path.file_stem()?.to_str()?.to_string();
-
-            if !extension.eq_ignore_ascii_case(EXTENSION) || name.starts_with('.') || is_bundled_name(&name) {
-                return None;
-            }
-
-            let values = parse(&std::fs::read_to_string(&path).ok()?, &defaults)?;
-            Some(Profile { name, bundled: false, values })
-        })
-        .collect();
-    list.sort_by_key(|p| p.name.to_lowercase());
-    list
-}
-
-/// The current settings, as a profile holds them.
-pub fn current_values() -> Values {
-    let d = defaults();
-    let numbers = std::array::from_fn(|i| settings::f64_setting(NUMBER_SETTINGS[i], d.numbers[i]));
-
-    Values {
-        numbers,
-        zoom: settings::u32_setting(settings::CRT_ZOOM, d.zoom).min(ZOOM_LEVELS - 1),
-        material: settings::u32_setting(settings::CRT_MATERIAL, d.material),
-        environment: settings::u32_setting(settings::CRT_ENVIRONMENT, d.environment),
-        glass_reflections: settings::bool_setting(settings::CRT_GLASS_REFLECTIONS, d.glass_reflections),
-        restore_zoom: settings::bool_setting(settings::CRT_RESTORE_ZOOM, d.restore_zoom),
-    }
-}
-
-/// The name of the profile last chosen or saved.
-fn current_name() -> String {
-    settings::string_setting(settings::CRT_PROFILE).unwrap_or_else(|| DEFAULT.to_string())
-}
-
-/// The profile last chosen or saved, None if it is gone, and the user's
-/// profiles, read for it.
-pub fn current() -> (Option<Profile>, Vec<Profile>) {
-    let name = current_name();
-    let mut user = user_profiles();
-
-    if let Some(profile) = bundled().iter().find(|p| p.name == name) {
-        return (Some(Profile { name: profile.name.clone(), bundled: true, values: profile.values }), user);
-    }
-
-    let found = user.iter().position(|p| p.name == name).map(|i| user.remove(i));
-    let profile = found.map(|p| {
-        let copy = Profile { name: p.name.clone(), bundled: false, values: p.values };
-        user.push(p);
-        copy
-    });
-    user.sort_by_key(|p| p.name.to_lowercase());
-    (profile, user)
-}
-
-/// The settings differ from `profile`'s, Zoom only if it restores it.
-pub fn modified(profile: &Profile) -> bool {
-    current_values().differs(&profile.values)
-}
-
-/// Sets the settings of `values`, Zoom only if they restore it, without
-/// saving the file.
-fn set_values(values: &Values) {
-    for (setting, &value) in NUMBER_SETTINGS.iter().zip(&values.numbers) {
-        settings::set_live(SECTION_SETTINGS, setting, Some(&number_text(value)));
-    }
-
-    if values.restore_zoom {
-        settings::set_live(SECTION_SETTINGS, settings::CRT_ZOOM, Some(&values.zoom.to_string()));
-    }
-
-    settings::set_live(SECTION_SETTINGS, settings::CRT_RESTORE_ZOOM, Some(if values.restore_zoom { "1" } else { "0" }));
-    settings::set_live(SECTION_SETTINGS, settings::CRT_MATERIAL, Some(&values.material.to_string()));
-    settings::set_live(SECTION_SETTINGS, settings::CRT_ENVIRONMENT, Some(&values.environment.to_string()));
-    settings::set_live(SECTION_SETTINGS, settings::CRT_GLASS_REFLECTIONS, Some(if values.glass_reflections { "1" } else { "0" }));
-}
-
-/// Chooses `profile`: writes its settings, Zoom only if it restores it. A
-/// change of Zoom shows the Zoom setting's view, not Real Size's, as the
-/// Zoom control does.
-pub fn apply(profile: &Profile) {
-    if profile.values.restore_zoom && profile.values.zoom != current_values().zoom {
-        crate::emu_window::with_emu(|emu| emu.set_real_size(false));
-    }
-
-    set_values(&profile.values);
-    settings::set_live(SECTION_SETTINGS, settings::CRT_PROFILE, Some(&profile.name));
-    settings::flush();
-}
-
-/// The title of the current profile, as the menu and the Display pane show
-/// it: with (modified) after it when the settings differ, or Custom when it
-/// is gone.
-pub fn current_title() -> String {
-    match current().0 {
-        None => localized("Custom").to_string(),
-        Some(profile) if modified(&profile) => format(localized("%@ (modified)"), &[&profile.title()]),
-        Some(profile) => profile.title(),
-    }
-}
-
-/// Save is enabled: the current profile is the user's and the settings
-/// differ from it.
-pub fn can_save() -> bool {
-    matches!(current().0, Some(profile) if !profile.bundled && modified(&profile))
-}
-
-/// Writes the current settings into `path`, the profile `name`, and makes it
-/// the current profile; tells the user if it cannot be written.
-fn write(owner: HWND, path: &Path, name: &str) -> bool {
-    if let Err(e) = disks::write_atomically(path, juku::crt::profile::file_text(&current_values()).as_bytes()) {
-        log!("saving {}: {e}", path.display());
-        crate::show_alerts(owner, vec![Alert::named("The profile “%@” could not be saved.", name)]);
-        return false;
-    }
-
-    settings::set(SECTION_SETTINGS, settings::CRT_PROFILE, Some(name));
-    true
-}
+use crate::theme::{self, ControlKind};
 
 /// Save: the current settings into the current profile, which is the user's.
 pub fn save_current(owner: HWND) {
-    if let (Some(profile), _) = current()
-        && !profile.bundled
-        && let Some(folder) = folder()
-    {
-        write(owner, &folder.join(format!("{}.{EXTENSION}", profile.name)), &profile.name);
+    if let Err(alert) = profiles::save_current() {
+        crate::show_alerts(owner, vec![alert]);
     }
-}
-
-/// A name a file can have on any platform: no path separators, no
-/// characters Windows does not allow, no leading dot.
-fn valid_name(name: &str) -> bool {
-    let length = name.chars().count();
-    (1..=100).contains(&length) && !name.starts_with('.') && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
 }
 
 /// Save As…: asks for a name and saves the current settings under it, as
 /// the Mac does: the profile's folder is Juku's, and its name is all the
 /// user chooses.
 pub fn save_as(owner: HWND) {
-    let mut name = match current().0 {
-        Some(profile) if !profile.bundled => profile.name,
-        _ => String::new(),
-    };
+    let mut name = profiles::proposed_name();
 
     while let Some(answer) = ask_name(owner, &name) {
         name = answer.trim().to_string();
 
-        if !valid_name(&name) {
-            crate::show_alerts(owner, vec![Alert::named("“%@” cannot be a profile's name.", &name)]);
+        if let Some(alert) = profiles::name_error(&name) {
+            crate::show_alerts(owner, vec![alert]);
             continue;
         }
 
-        if is_bundled_name(&name) {
-            crate::show_alerts(owner, vec![Alert::named("“%@” is the name of a bundled profile. Choose another name.", &name)]);
+        if profiles::path(&name).is_some_and(|p| p.exists()) && !ask_to_replace(owner, &name) {
             continue;
         }
 
-        let Some(folder) = folder() else {
-            crate::show_alerts(owner, vec![Alert::named("The profile “%@” could not be saved.", &name)]);
-            return;
-        };
-        let path = folder.join(format!("{name}.{EXTENSION}"));
-
-        if path.exists() && !ask_to_replace(owner, &name) {
-            continue;
+        if let Err(alert) = profiles::save(&name) {
+            crate::show_alerts(owner, vec![alert]);
         }
 
-        write(owner, &path, &name);
         return;
     }
 }
@@ -535,8 +292,7 @@ extern "system" fn name_dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 
 /// Show Profiles in Explorer: opens the folder.
 pub fn show_folder() {
-    if let Some(folder) = folder() {
+    if let Some(folder) = profiles::folder() {
         unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(folder.as_path()), None, None, SW_SHOWNORMAL) };
     }
 }
-

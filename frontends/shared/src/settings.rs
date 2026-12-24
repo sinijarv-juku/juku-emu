@@ -1,6 +1,6 @@
-//! The settings (frontends/macos/src/Settings.m, spec §11.4): `Juku.ini` in
-//! `%LOCALAPPDATA%\Juku`, the Windows counterpart of NSUserDefaults. The same
-//! folder holds the app's other files.
+//! The settings (frontends/macos/src/Settings.m, spec §11.4), for the
+//! front-ends in Rust: `Juku.ini`, the counterpart of NSUserDefaults, in the
+//! file `Platform::settings_file` names.
 //!
 //! The file is UTF-8, read once at start-up and written whole on every
 //! change, to a temporary file that then replaces it. The parser is the app's
@@ -10,15 +10,16 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use crate::profiles;
-use crate::renderer::{CrtSettings, ZOOM_LEVELS};
+use juku::crt::{CrtSettings, ZOOM_LEVELS};
+
+use crate::{platform, profiles};
 
 // Sections. The single settings are in Settings; lists (the drives, Recent
 // Images) have sections of their own, written by their modules.
 pub const SECTION_SETTINGS: &str = "Settings";
 pub const SECTION_WINDOW: &str = "Window";
-pub const SECTION_KEYBOARD_WINDOW: &str = "KeyboardWindow"; // its Frame, as the Window section's
-pub const SECTION_PRINTER_WINDOW: &str = "PrinterWindow"; // its Frame, as the Window section's
+pub const SECTION_KEYBOARD_WINDOW: &str = "KeyboardWindow"; // its place, as the Window section's
+pub const SECTION_PRINTER_WINDOW: &str = "PrinterWindow"; // its place, as the Window section's
 pub const SECTION_DRIVES: &str = "Drives";
 pub const SECTION_RECENT_DISKS: &str = "RecentDisks";
 
@@ -64,7 +65,7 @@ pub const EXPANSION_ROM: &str = "ExpansionROM"; // path of the plugged-in expans
 pub const EXPANSION_ROM_FILE: &str = "ExpansionROMFile"; // the user's last expansion ROM file
 pub const ACCEPT_DEBUGGER: &str = "AcceptDebugger"; // the debug server listens (spec §12.3)
 pub const DEBUGGER_PORT: &str = "DebuggerPort"; // its TCP port on 127.0.0.1; no control of its own
-pub const LANGUAGE: &str = "Language"; // "en" or "et"; absent = the system's (§11.4)
+pub const LANGUAGE: &str = "Language"; // "en" or "et"; absent = the system's
 pub const APPEARANCE: &str = "Appearance"; // "light" or "dark"; absent = Windows' setting (§11.5)
 pub const KEYBOARD_TAGS: &str = "KeyboardTags"; // PC key tags in the Keyboard window: 0 where different, 1 all, 2 off
 pub const PRINTER_NEWEST_FIRST: &str = "PrinterNewestFirst"; // the Printer window lists the pages newest first
@@ -72,10 +73,8 @@ pub const PRINTER_NEWEST_FIRST: &str = "PrinterNewestFirst"; // the Printer wind
 pub const DEFAULT_MOUSE_SENSITIVITY: f64 = 0.5;
 pub const DEFAULT_DEBUGGER_PORT: u16 = 5104;
 
-// Keys of the Window section: the window's frame (the Mac's "NSWindow Frame
-// Juku"), as `left,top,right,bottom` of its normal position, and whether it
-// is maximized.
-pub const WINDOW_FRAME: &str = "Frame";
+// A key of the Window section: whether the window is maximized. Its place and
+// size are the front-end's own.
 pub const WINDOW_MAXIMIZED: &str = "Maximized";
 
 struct Ini {
@@ -87,14 +86,6 @@ struct Ini {
 
 thread_local! {
     static INI: RefCell<Ini> = RefCell::new(Ini::load());
-}
-
-/// `%LOCALAPPDATA%\Juku`, created if it is not there; None if it cannot be.
-pub fn folder() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    let folder = PathBuf::from(base).join("Juku");
-    std::fs::create_dir_all(&folder).ok()?;
-    Some(folder)
 }
 
 fn parse(text: &str) -> Vec<(String, Vec<(String, String)>)> {
@@ -119,7 +110,7 @@ fn parse(text: &str) -> Vec<(String, Vec<(String, String)>)> {
 
 impl Ini {
     fn load() -> Ini {
-        let path = folder().map(|f| f.join("Juku.ini"));
+        let path = platform::current().settings_file();
         let sections = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default();
         Ini { path, sections, dirty: false }
     }
@@ -328,4 +319,56 @@ pub fn set_section(section: &str, entries: Vec<(String, String)>) {
         *ini.section_mut(section) = entries;
         ini.save();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Folder;
+
+    #[test]
+    fn settings_last_until_the_next_launch() {
+        let folder = Folder::new("settings");
+        set_bool_setting(KEY_CLICK, false);
+        set_string_setting(SYSTEM_ROM, Some("/roms/täht=1.bin"));
+        set_string_setting(LANGUAGE, Some("et"));
+        set_string_setting(LANGUAGE, None);
+        set_bool_setting(CRT_TEST_PATTERN, true);
+        assert!(bool_setting(CRT_TEST_PATTERN, false));
+
+        folder.relaunch(|| {
+            assert!(!bool_setting(KEY_CLICK, true));
+            assert_eq!(string_setting(SYSTEM_ROM).as_deref(), Some("/roms/täht=1.bin"));
+            assert_eq!(string_setting(LANGUAGE), None);
+            assert!(!bool_setting(CRT_TEST_PATTERN, false));
+        });
+    }
+
+    #[test]
+    fn a_live_change_is_saved_by_flush() {
+        let folder = Folder::new("live");
+        let saved = || folder.relaunch(|| f64_setting(MOUSE_SENSITIVITY, DEFAULT_MOUSE_SENSITIVITY));
+        set_live(SECTION_SETTINGS, MOUSE_SENSITIVITY, Some("1.5"));
+        assert_eq!((f64_setting(MOUSE_SENSITIVITY, 0.0), saved()), (1.5, DEFAULT_MOUSE_SENSITIVITY));
+        flush();
+        assert_eq!(saved(), 1.5);
+    }
+
+    #[test]
+    fn the_file_is_read_as_people_write_it() {
+        let sections = parse("\u{FEFF}lost=1\n; a comment\n[ Settings ]\r\n KeyClick = 0 \r\nnonsense\n\n[Drives]\nA=x=y\n");
+        let entry = |key: &str, value: &str| (key.to_string(), value.to_string());
+        assert_eq!(sections, [("Settings".to_string(), vec![entry("KeyClick", "0")]), ("Drives".to_string(), vec![entry("A", "x=y")])]);
+    }
+
+    #[test]
+    fn a_port_out_of_range_is_none() {
+        let _folder = Folder::new("port");
+        assert_eq!(debugger_port(), Some(DEFAULT_DEBUGGER_PORT));
+
+        for (text, port) in [("6000", Some(6000)), ("0", None), ("70000", None), ("x", None)] {
+            set_string_setting(DEBUGGER_PORT, Some(text));
+            assert_eq!(debugger_port(), port, "{text}");
+        }
+    }
 }

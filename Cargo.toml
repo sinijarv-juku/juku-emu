@@ -8,9 +8,10 @@ cargo-features = ["panic-immediate-abort"]
 # `cargo build --release` does not work; `cargo test` does.
 
 [workspace]
-members = ["core", "debugger/dap", "frontends/windows", "frontends/windows/thumbnail"]
-# The Windows crates build on Windows only, through build.cmd.
-default-members = ["core", "debugger/dap"]
+members = ["core", "debugger/dap", "frontends/linux", "frontends/shared", "frontends/windows", "frontends/windows/thumbnail"]
+# The Windows crates build on Windows only, through build.cmd, and the Linux
+# one on Linux only.
+default-members = ["core", "debugger/dap", "frontends/shared"]
 resolver = "3"
 
 [profile.release]

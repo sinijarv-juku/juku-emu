@@ -57,12 +57,16 @@ case "$1" in
         CARGO_OUT=release
         export RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none"
     ;;
-    *)
+    "")
         # Tuned for this machine's CPU, the Rust code as build.cmd tunes it.
         CFLAGS=(-O2 -march=native -fno-stack-protector)
         CARGO_PROFILE=(--release)
         CARGO_OUT=release
         export RUSTFLAGS="-Zlocation-detail=none -Zfmt-debug=none -Ctarget-cpu=native"
+    ;;
+    *)
+        echo "usage: build.sh [debug|dist [arm64|x86_64]]" >&2
+        exit 2
     ;;
 esac
 

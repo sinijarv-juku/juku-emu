@@ -42,6 +42,31 @@ pub fn check(image: &[u8]) -> Result<(), ExpansionError> {
     Ok(())
 }
 
+/// `image` up to its last byte that is not FFh, as a snapshot has it: what a
+/// ROM file has after its program cannot be told from the empty window.
+pub fn trimmed(image: &[u8]) -> &[u8] {
+    &image[..image.iter().rposition(|&b| b != 0xFF).map_or(0, |i| i + 1)]
+}
+
+/// Whether the ROM file `image` is the one in the window `window`
+/// (`Machine::expansion_rom`).
+pub fn matches(image: &[u8], window: &[u8]) -> bool {
+    trimmed(image) == trimmed(window)
+}
+
+/// A ROM file for the window `window`: padded with FFh to the length in its
+/// program header, so that `check` takes it again.
+pub fn file(window: &[u8]) -> Vec<u8> {
+    let mut image = window.to_vec();
+
+    if image.len() >= HEADER_LEN {
+        let length = u16::from_le_bytes([image[5], image[6]]) as usize;
+        image.resize(image.len().max(length), 0xFF);
+    }
+
+    image
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +111,19 @@ mod tests {
             assert_eq!(check(&image), Err(ExpansionError::NoHeader), "byte {at} = {byte:02X}");
         }
         assert_eq!(check(&[0xC3, 0x03, 0x01]), Err(ExpansionError::NoHeader), "too short");
+    }
+
+    #[test]
+    fn a_window_becomes_a_file_again() {
+        let image = jbasic_like();
+        let mut full = image.clone();
+        full.resize(WINDOW_SIZE, 0xFF);
+        let window = trimmed(&full);
+        assert_eq!(window, &image[..10]);
+        assert_ne!(check(window), Ok(()), "shorter than its header says");
+        assert_eq!(file(window), image);
+        assert!(matches(&image, window) && matches(&full, window));
+        assert!(!matches(&image[..9], window));
+        assert_eq!((trimmed(&[0xFF; 9]), file(&[])), (&[][..], vec![]));
     }
 }

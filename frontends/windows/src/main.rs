@@ -27,12 +27,10 @@ mod file_types;
 mod keyboard_picture;
 mod keyboard_window;
 mod keymap;
+mod platform;
 mod printer_window;
-mod profiles;
-mod recent_disks;
+mod profile_dialogs;
 mod renderer;
-mod roms;
-mod settings;
 mod settings_window;
 mod snapshots;
 mod strings;
@@ -46,6 +44,10 @@ use std::sync::Arc;
 
 use juku::Machine;
 use juku::audio::AudioRing;
+use juku_frontend::drives::{Alert, DRIVES, DiskDrives};
+use juku_frontend::roms::{self, InstalledRoms, SYSTEM_ROMS};
+use juku_frontend::settings::{self, EXPANSION_ROM, EXPANSION_ROM_FILE, SYSTEM_ROM, SYSTEM_ROM_FILE};
+use juku_frontend::{profiles, recent_disks, snapshot_files};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
@@ -63,9 +65,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
-use disks::{Alert, DRIVES, DiskDrives};
-use roms::{InstalledRoms, SYSTEM_ROMS};
-use settings::{EXPANSION_ROM, EXPANSION_ROM_FILE, SYSTEM_ROM, SYSTEM_ROM_FILE};
 use strings::{localized, menu_text, menu_title};
 
 /// The app's icon in Juku.rc.
@@ -615,8 +614,8 @@ pub fn update_menu(menu: HMENU) {
     check(ID_CAPTURE_MOUSE, captured);
     check(ID_KEYBOARD, keyboard_window::visible());
     check(ID_PRINTER, printer_window::visible());
-    enable(ID_QUICK_LOAD, snapshots::can_quick_load());
-    enable(ID_SAVE_QUICK_SAVE_AS, snapshots::can_quick_load());
+    enable(ID_QUICK_LOAD, snapshot_files::can_quick_load());
+    enable(ID_SAVE_QUICK_SAVE_AS, snapshot_files::can_quick_load());
 
     enable(ID_SWAP_DISKS, disks.contains(&true));
 
@@ -659,7 +658,7 @@ pub fn open_file(owner: HWND, path: &Path, drive: usize) {
         return;
     }
 
-    if snapshots::is_snapshot(path) {
+    if snapshot_files::is_snapshot(path) {
         snapshots::open_path(owner, path);
     } else {
         disks::insert_file(owner, path, drive);
@@ -707,7 +706,7 @@ pub fn show_debugger_port_alert(owner: HWND, port: u16) {
 /// Machine → System ROM → Other…, and the same item in Settings. The file is
 /// checked here, so a wrong one never reaches the setting.
 pub fn choose_system_rom_file(owner: HWND) {
-    let Some(path) = roms::choose_rom_file(owner, "System ROM") else {
+    let Some(path) = file_dialogs::open_file(owner, "System ROM", &file_dialogs::ROM_IMAGES, None) else {
         return;
     };
 
@@ -728,7 +727,7 @@ pub fn choose_system_rom_file(owner: HWND) {
 /// the system ROM, a file that is not an expansion ROM never reaches the
 /// setting.
 pub fn choose_expansion_rom_file(owner: HWND) {
-    let Some(path) = roms::choose_rom_file(owner, "Expansion ROM") else {
+    let Some(path) = file_dialogs::open_file(owner, "Expansion ROM", &file_dialogs::ROM_IMAGES, None) else {
         return;
     };
 
@@ -829,12 +828,12 @@ pub fn command(hwnd: HWND, id: u16) {
         ID_SAVE_SNAPSHOT => snapshots::save(hwnd),
         ID_QUICK_SAVE => snapshots::quick_save(hwnd),
         ID_QUICK_LOAD => {
-            if snapshots::can_quick_load() {
+            if snapshot_files::can_quick_load() {
                 snapshots::quick_load(hwnd);
             }
         }
         ID_SAVE_QUICK_SAVE_AS => {
-            if snapshots::can_quick_load() {
+            if snapshot_files::can_quick_load() {
                 snapshots::save_quick_save_as(hwnd);
             }
         }
@@ -889,21 +888,24 @@ pub fn command(hwnd: HWND, id: u16) {
             }
         }
         ID_SAVE_PROFILE => {
-            profiles::save_current(hwnd);
+            profile_dialogs::save_current(hwnd);
             settings_changed(hwnd);
         }
         ID_SAVE_PROFILE_AS => {
-            profiles::save_as(hwnd);
+            profile_dialogs::save_as(hwnd);
             settings_changed(hwnd);
         }
-        ID_SHOW_PROFILES => profiles::show_folder(),
+        ID_SHOW_PROFILES => profile_dialogs::show_folder(),
         _ if (ID_PROFILE..ID_PROFILE + PROFILE_IDS).contains(&id) => {
             let name = PROFILE_NAMES.with_borrow(|names| names.get((id - ID_PROFILE) as usize).cloned());
             let (current, user) = profiles::current();
             let all = profiles::bundled().iter().chain(user.iter()).chain(current.iter());
 
             if let Some(profile) = all.into_iter().find(|p| Some(&p.name) == name.as_ref()) {
-                profiles::apply(profile);
+                if profiles::apply(profile) {
+                    crate::emu_window::with_emu(|emu| emu.set_real_size(false));
+                }
+
                 settings_changed(hwnd);
             }
         }
@@ -1097,6 +1099,8 @@ fn run() {
 }
 
 fn main() {
+    juku_frontend::platform::install(&platform::Windows);
+
     // The installer's commands (frontends/windows/installer): the file types
     // as Settings → Register File Types writes them, or their removal. No
     // window; the exit code says whether it worked.
