@@ -1,6 +1,6 @@
 # The Explorer thumbnail handler for snapshots (spec §11.6), the counterpart
 # of the Mac's Quick Look extension: JukuThumbnail.dll, which goes beside
-# Juku.exe. Built by build.cmd at the repository root, with the workspace's
+# Juku.exe. Built by `cargo xtask` (xtask/), with the workspace's
 # profiles (the root Cargo.toml).
 
 [package]

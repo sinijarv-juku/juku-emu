@@ -1,5 +1,5 @@
 ; The Windows installer (spec section 11.8), made with Inno Setup 6
-; (https://jrsoftware.org/isinfo.php). build.cmd dist runs it:
+; (https://jrsoftware.org/isinfo.php). `cargo xtask dist` runs it:
 ;
 ;   ISCC.exe /DSource=<folder with Juku.exe and JukuThumbnail.dll> /O<output folder> Juku.iss
 ;

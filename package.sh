@@ -63,7 +63,7 @@ DMG=target/$APP-$VERSION-macos-$ARCH_NAME.dmg
 
 # Fresh bundle, so nothing left over from development builds is signed.
 rm -rf $BUNDLE
-./build.sh dist $ARCH
+cargo xtask dist $ARCH
 
 # Every executable in the bundle is for that processor alone.
 for i in $BUNDLE/Contents/MacOS/$APP $BUNDLE/Contents/PlugIns/JukuThumbnail.appex/Contents/MacOS/JukuThumbnail; do

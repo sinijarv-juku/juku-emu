@@ -9,16 +9,22 @@ and what we have worked out about the real machine in
 
 | | macOS | Windows |
 |---|---|---|
-| Builds | `./build.sh` → `target/Juku.app` | `build.cmd` → `target\windows\Juku.exe` |
+| `cargo xtask build` makes | `target/Juku.app` | `target\windows\Juku.exe` |
 | Runs on | macOS 14 or later, on the processor it was built for: this Mac's, or with `dist` either one | Windows 10 and 11, x64 |
 | Needs | nightly Rust with `rust-src`; Xcode with its Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`) | nightly Rust with `rust-src`; the Visual Studio Build Tools and the Windows SDK; Inno Setup 6 for the installer |
 
 ```sh
-./build.sh                # release build, tuned for this computer
-./build.sh debug          # unoptimized, with debug info
-./build.sh dist           # release build for other Macs with this Mac's processor
-./build.sh dist x86_64    # the same for Intel Macs (arm64 for Apple silicon)
-./run.sh                  # run it, with its log
+cargo xtask build          # release build, tuned for this computer
+cargo xtask build debug    # unoptimized, with debug info
+cargo xtask dist           # release build for other computers
+cargo xtask run            # run it, on a Mac with its log
+```
+
+The commands are the same on every system. They run the build program in
+`xtask/`, which makes only what has changed. On a Mac there are also:
+
+```sh
+cargo xtask dist x86_64    # release build for Intel Macs (arm64 for Apple silicon; by default this Mac's)
 CODE_SIGN_IDENTITY=<hash> ./package.sh arm64    # signed target/Juku-<version>-macos-arm64.dmg
 CODE_SIGN_IDENTITY=<hash> ./package.sh x86_64   # signed target/Juku-<version>-macos-x64.dmg
 ```
@@ -31,8 +37,7 @@ an Apple silicon Mac only with Rosetta 2 (`softwareupdate
 does differently on Intel and AMD graphics (spec §7.3a) shows only on an
 Intel Mac.
 
-`build.cmd` takes the same `debug` and `dist`; on Windows `dist` makes a
-zip and, with Inno Setup, an installer.
+On Windows `dist` also makes a zip and, with Inno Setup, an installer.
 
 The build compiles Rust's standard library from source (`-Z build-std`),
 to make the program smaller, so plain `cargo build --release` does not
@@ -41,8 +46,7 @@ names a nightly by its date, so that every build uses the same compiler,
 and `rustup` fetches it, with `rust-src`, on the first build. Moving to a
 newer one is a change of that date, in juku-sdk's too.
 
-On Linux, `build-linux.sh` takes the same `debug` and `dist` too. It
-makes `target/linux/bin/juku`, with its desktop entry, icon and file types
+On Linux the build makes `target/linux/bin/juku`, with its desktop entry, icon and file types
 in `target/linux/share`; `dist` packs them as a `.tar.gz` and a `.deb`,
 for this computer's processor (spec §13). `cargo build -p juku-linux` is
 enough while working on the app, and `cargo test -p juku-linux` runs its
@@ -55,7 +59,7 @@ sudo apt install build-essential pkg-config git libgtk-4-dev libpulse-dev glslan
 The Rust code is one Cargo workspace: `core/` is the emulation core,
 `debugger/dap/` the debug server, `frontends/windows/` the Windows app,
 `frontends/linux/` the Linux one, and `frontends/shared/` what those two
-share (the crate `juku-frontend`).
+share (the crate `juku-frontend`); `xtask/` is the build program.
 The macOS app is Objective-C, in `frontends/macos/`. Cargo's output goes
 to `target/cargo`.
 
@@ -84,7 +88,7 @@ juku-asm = { git = "https://github.com/sinijarv-juku/juku-sdk", tag = "v0.6.0" }
 Cargo clones the repository itself, at the tag, into its own cache, and
 builds the crates from there; `Cargo.lock` records the commit. Nothing
 needs to be cloned beside juku-emu, but the first build needs the network.
-`build.sh` and `build.cmd` fetch the SDK too, for `juku-json`.
+`cargo xtask` fetches the SDK too, for `juku-json`.
 
 To move to a newer SDK, change the tag of every crate to the new release.
 
@@ -131,8 +135,8 @@ Run the update again after juku-sdk's version changes, or after
 `Cargo.lock` is restored from git.
 
 While the patch is in use, `Cargo.lock` names the local copy instead of the
-release. Leave that change out of commits. `build.sh` and `build.cmd` still
-warn that the patch was not used: that is the standard library's own build
+release. Leave that change out of commits. `cargo xtask` still
+warns that the patch was not used: that is the standard library's own build
 (`-Z build-std`), which the patch applies to as well, and it does no
 harm.
 
@@ -209,11 +213,11 @@ python3 tools/monitor_geometry.py
 GitHub Actions (`.github/workflows/ci.yml`) runs the tests and builds the
 three apps on every push to `main` and every pull request, except one that
 changes only documentation (Markdown files and `docs/`): on a macOS runner
-`cargo test`, `./build.sh dist` and `./build.sh dist x86_64`, and the tests
+`cargo test`, `cargo xtask dist` for both processors, and the tests
 again for Intel (`cargo test --target x86_64-apple-darwin`) under Rosetta 2
-when the runner has it; on a Windows runner `cargo test` and `build.cmd
+when the runner has it; on a Windows runner `cargo test` and `cargo xtask
 dist`; and on Ubuntu 24.04 runners, x64 and ARM, `cargo test`, the Linux
-app's tests and `./build-linux.sh dist`. The Windows zip and installer and
+app's tests and `cargo xtask dist`. The Windows zip and installer and
 the Linux packages are kept as the run's artifacts, unsigned. To run it anyway, start it by hand:
 `gh workflow run CI`.
 

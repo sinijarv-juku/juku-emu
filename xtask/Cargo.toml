@@ -1,0 +1,8 @@
+# The build program, run as `cargo xtask` (.cargo/config.toml): it builds the
+# app of the system it runs on, with nothing to install but what that app
+# needs (spec §3.2).
+
+[package]
+name = "xtask"
+edition = "2024"
+publish = false

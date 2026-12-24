@@ -4,7 +4,7 @@
 // rather than by the core, which this binary does not link; ImageIO checks
 // the PNG.
 //
-// This is a binary of its own, built by build.sh into
+// This is a binary of its own, built by `cargo xtask` into
 // Contents/PlugIns/JukuThumbnail.appex. It is not part of the app's single
 // translation unit, and nothing in the app imports it.
 

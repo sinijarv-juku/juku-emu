@@ -3,15 +3,14 @@ cargo-features = ["panic-immediate-abort"]
 # juku-emu's Rust crates (spec §2): one workspace, so one Cargo.lock, the
 # profiles here only, and cargo's output in target/cargo (.cargo/config.toml).
 #
-# build.sh and build.cmd build std from source (-Z build-std), which the
+# `cargo xtask` (xtask/) builds std from source (-Z build-std), which the
 # release profile's immediate-abort panics need, so plain
 # `cargo build --release` does not work; `cargo test` does.
 
 [workspace]
-members = ["core", "debugger/dap", "frontends/linux", "frontends/shared", "frontends/windows", "frontends/windows/thumbnail"]
-# The Windows crates build on Windows only, through build.cmd, and the Linux
-# one on Linux only.
-default-members = ["core", "debugger/dap", "frontends/shared"]
+members = ["core", "debugger/dap", "frontends/linux", "frontends/shared", "frontends/windows", "frontends/windows/thumbnail", "xtask"]
+# The Windows crates build on Windows only, and the Linux one on Linux only.
+default-members = ["core", "debugger/dap", "frontends/shared", "xtask"]
 resolver = "3"
 
 [profile.release]

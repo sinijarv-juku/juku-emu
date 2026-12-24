@@ -1,5 +1,5 @@
-# The Windows front-end (spec §11). Built by build.cmd at the repository root,
-# which passes the target, -Z build-std and the RUSTFLAGS; the profiles are
+# The Windows front-end (spec §11). Built by `cargo xtask`
+# (xtask/), which passes the target, -Z build-std and the RUSTFLAGS; the profiles are
 # the workspace's (the root Cargo.toml).
 
 [package]
