@@ -17,7 +17,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, graphene, gsk};
 use juku::Machine;
 use juku::keyboard::drawing::{Op, draw_into, ops};
-use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WIDTH};
+use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WALL_LIGHT, WIDTH};
 use juku::printer::render;
 use juku_frontend::drives::Alert;
 use juku_frontend::printed_pages::{self, CANNOT_EXPORT, Page, export_name, write_pdf, write_png};
@@ -26,17 +26,23 @@ use juku_frontend::settings::{self, PRINTER_NEWEST_FIRST, SECTION_PRINTER_WINDOW
 use crate::canvas::Canvas;
 use crate::dialogs::{Filter, file_dialog, save_file, show_alert};
 use crate::disks::with_extension;
-use crate::keyboard_picture::replay;
+use crate::keyboard_picture::{channels, replay};
 use crate::strings::{localized, menu_text};
 use crate::{App, tool_window};
 
-// Sizes in GTK's logical pixels, as the Mac's in points: the column of pages
-// on the right, its pictures, and the printer's least width and height.
+// Sizes in GTK's logical pixels: the sidebar's width at first, the least
+// width of its pictures, which are as wide as the sidebar allows, and the
+// printer's least width and height; a page's buttons and its place among the
+// pages have room over that width.
 const SIDEBAR: i32 = 210;
-const THUMBNAIL: (i32, i32) = (106, 150);
-const MIN_PRINTER: (i32, i32) = (300, 400);
-/// The grey round a page shown.
+const THUMBNAIL: i32 = 106;
+const MIN_PRINTER: (i32, i32) = (380, 400);
+/// The key of the sidebar's width in the window's section of `Juku.ini`.
+const SIDEBAR_WIDTH: &str = "Sidebar";
+/// The gray round a page shown, and its color in dark mode; in light mode it
+/// is the printer's wall.
 const PAGE_MARGIN: f32 = 16.0;
+const PAGE_BACKGROUND_DARK: u32 = 0x4D4D4DFF;
 
 /// A page shown is zoomed from a quarter of its real size to six times it.
 const MIN_ZOOM: f32 = 0.25;
@@ -101,10 +107,10 @@ struct State {
     waiting: bool,
     /// The printer's picture, drawn into again at each draw.
     picture: Vec<u8>,
-    /// The picture's back layer, and the size in pixels it was drawn for: it
-    /// changes only with the view's size, and it is the larger part of the
-    /// picture.
-    behind: Option<((i32, i32), gdk::MemoryTexture)>,
+    /// The picture's back layer, and the size in pixels it was drawn for and
+    /// whether in light mode: it changes only with these, and it is the
+    /// larger part of the picture.
+    behind: Option<((i32, i32), bool, gdk::MemoryTexture)>,
     /// The pages in the column, by id.
     tiles: Vec<(usize, Tile)>,
     /// The pages selected, by their ids, and the one last clicked, where a
@@ -138,8 +144,13 @@ pub struct PrinterWindow {
     pages: gtk::Box,
     column: gtk::ScrolledWindow,
     empty: gtk::Label,
+    paned: gtk::Paned,
     export: gtk::MenuButton,
     actions: gio::SimpleActionGroup,
+    /// The buttons for a page shown, in the header bar, and its place among
+    /// the pages, under the window's title.
+    turning: gtk::Box,
+    sizing: gtk::Box,
     previous: gtk::Button,
     next: gtk::Button,
     place: gtk::Label,
@@ -152,6 +163,11 @@ fn grey_texture(width: usize, height: usize, pixels: &[u8]) -> gdk::MemoryTextur
     gdk::MemoryTexture::new(width as i32, height as i32, gdk::MemoryFormat::G8, &glib::Bytes::from(pixels), width)
 }
 
+/// An item of the list, for its picture and the text under it.
+fn tile_box() -> gtk::Box {
+    gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).css_classes(["tile"]).build()
+}
+
 /// Draws a page's picture on white paper.
 fn draw_page(snapshot: &gtk::Snapshot, texture: &gdk::MemoryTexture, r: &graphene::Rect) {
     snapshot.append_color(&gdk::RGBA::WHITE, r);
@@ -159,17 +175,31 @@ fn draw_page(snapshot: &gtk::Snapshot, texture: &gdk::MemoryTexture, r: &graphen
     snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Trilinear, r);
 }
 
-fn button(title: &str) -> gtk::Button {
-    gtk::Button::with_label(localized(title))
-}
-
 fn icon_button(icon: &str, title: &str) -> gtk::Button {
-    gtk::Button::builder().icon_name(icon).tooltip_text(localized(title)).build()
+    gtk::Button::builder().icon_name(icon).tooltip_text(localized(title)).css_classes(["flat"]).build()
 }
 
-fn separator(orientation: gtk::Orientation) -> gtk::Separator {
-    gtk::Separator::new(orientation)
+/// The header bar of one side of the window, with the window's buttons that
+/// belong at `side`. The desktop says which they are, and at which side.
+fn header_bar(title: &impl IsA<gtk::Widget>, side: gtk::PackType) -> gtk::HeaderBar {
+    let header = gtk::HeaderBar::builder().title_widget(title).show_title_buttons(false).css_classes(["side-header"]).build();
+    let controls = gtk::WindowControls::new(side);
+
+    match side {
+        gtk::PackType::Start => header.pack_start(&controls),
+        _ => header.pack_end(&controls),
+    }
+
+    header
 }
+
+fn title_label(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(localized(text)).css_classes(["title"]).ellipsize(gtk::pango::EllipsizeMode::End).build()
+}
+
+/// The states of the action for the pages' order.
+const OLDEST: &str = "oldest";
+const NEWEST: &str = "newest";
 
 fn newest_first() -> bool {
     settings::bool_setting(PRINTER_NEWEST_FIRST, false)
@@ -185,9 +215,11 @@ fn formats() -> gio::Menu {
 
 impl PrinterWindow {
     pub fn new(app: &Rc<App>) -> Rc<PrinterWindow> {
+        // The two sides have a header bar each, in the window's contents.
+        let no_header = gtk::Box::builder().visible(false).build();
         // Most of the screen's height, so that much of the sheet shows.
         let height = app.monitor().map_or(900, |m| m.geometry().height() * 82 / 100);
-        let window = tool_window::new(app, "Printer", SECTION_PRINTER_WINDOW, (height * 119 / 100, height));
+        let window = tool_window::new(app, "Printer", SECTION_PRINTER_WINDOW, (height * 119 / 100, height), &no_header);
 
         let printer_window = Rc::new_cyclic(|this: &Weak<PrinterWindow>| {
             let draw = |f: fn(&PrinterWindow, &Canvas, &gtk::Snapshot)| {
@@ -201,12 +233,10 @@ impl PrinterWindow {
             let printer = Canvas::new(MIN_PRINTER.0, MIN_PRINTER.1, draw(PrinterWindow::draw_printer));
             let view = Canvas::new(MIN_PRINTER.0, 100, draw(PrinterWindow::draw_view));
             view.set_vexpand(true);
-            view.add_css_class("page-view");
 
-            // The column: the printer's tile, the pages' order, the pages, and
-            // the buttons under them.
-            let printer_tile = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Center).css_classes(["tile"]).build();
-            let icon = gtk::Image::builder().icon_name("printer-symbolic").pixel_size(36).width_request(THUMBNAIL.0).height_request(60).build();
+            // The list: the printer's tile and the pages.
+            let printer_tile = tile_box();
+            let icon = gtk::Image::builder().icon_name("printer-symbolic").pixel_size(40).width_request(THUMBNAIL).height_request(100).build();
             icon.add_css_class("printer-icon");
             printer_tile.append(&icon);
             printer_tile.append(&gtk::Label::builder().label(localized("Printer")).css_classes(["caption"]).build());
@@ -218,7 +248,7 @@ impl PrinterWindow {
                 .justify(gtk::Justification::Center)
                 .vexpand(true)
                 .build();
-            let pages = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(8).margin_bottom(8).build();
+            let pages = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(6).margin_bottom(12).margin_start(24).margin_end(24).build();
             let column = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&pages).build();
 
             PrinterWindow {
@@ -232,13 +262,16 @@ impl PrinterWindow {
                 pages,
                 column,
                 empty,
-                export: gtk::MenuButton::builder().menu_model(&formats()).always_show_arrow(false).build(),
+                paned: gtk::Paned::builder().orientation(gtk::Orientation::Horizontal).shrink_start_child(false).shrink_end_child(false).resize_end_child(false).build(),
+                export: gtk::MenuButton::builder().icon_name("document-save-symbolic").menu_model(&formats()).has_frame(false).build(),
                 actions: gio::SimpleActionGroup::new(),
+                turning: gtk::Box::builder().spacing(6).build(),
+                sizing: gtk::Box::builder().spacing(6).build(),
                 previous: icon_button("go-previous-symbolic", "Previous Page"),
                 next: icon_button("go-next-symbolic", "Next Page"),
-                place: gtk::Label::builder().css_classes(["dim-label"]).build(),
-                fits: [(Fit::Page, "Fit Page"), (Fit::Width, "Fit Width")]
-                    .map(|(fit, title)| (fit, gtk::ToggleButton::with_label(localized(title)))),
+                place: gtk::Label::builder().css_classes(["subtitle"]).ellipsize(gtk::pango::EllipsizeMode::End).build(),
+                fits: [(Fit::Page, "zoom-fit-best-symbolic", "Fit Page"), (Fit::Width, "juku-fit-width-symbolic", "Fit Width")]
+                    .map(|(fit, icon, title)| (fit, gtk::ToggleButton::builder().icon_name(icon).tooltip_text(localized(title)).css_classes(["flat"]).build())),
                 state: RefCell::new(State {
                     sheet: Sheet::default(),
                     drawn_at: f64::NEG_INFINITY,
@@ -276,20 +309,17 @@ impl PrinterWindow {
     fn build(&self) {
         let vertical = gtk::Orientation::Vertical;
 
-        // A page shown, under its bar.
+        // The buttons for a page shown.
         let zoom_out = icon_button("zoom-out-symbolic", "Zoom Out");
         let zoom_in = icon_button("zoom-in-symbolic", "Zoom In");
-        let turning = gtk::Box::builder().css_classes(["linked"]).build();
-        turning.append(&self.previous);
-        turning.append(&self.next);
-        let zooming = gtk::Box::builder().css_classes(["linked"]).build();
-        zooming.append(&zoom_out);
-        zooming.append(&zoom_in);
-        let fitting = gtk::Box::builder().css_classes(["linked"]).build();
+        self.turning.append(&self.previous);
+        self.turning.append(&self.next);
+        self.sizing.append(&zoom_out);
+        self.sizing.append(&zoom_in);
 
         for (fit, toggle) in &self.fits {
             let fit = *fit;
-            fitting.append(toggle);
+            self.sizing.append(toggle);
             let clicked = self.handler(move |this, ()| this.fit_to(fit));
             toggle.connect_clicked(move |_| clicked(()));
         }
@@ -304,75 +334,81 @@ impl PrinterWindow {
             button.connect_clicked(move |_| clicked(()));
         }
 
-        let bar = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(10).margin_end(10).build();
-        self.place.set_hexpand(true);
-        self.place.set_xalign(0.0);
-        self.place.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        bar.append(&turning);
-        bar.append(&self.place);
-        bar.append(&zooming);
-        bar.append(&fitting);
-        let page = gtk::Box::new(vertical, 0);
-        page.append(&bar);
-        page.append(&separator(gtk::Orientation::Horizontal));
-        page.append(&self.view);
+        // The printer, or a page in its place.
         self.stack.add_named(&self.printer, Some("printer"));
-        self.stack.add_named(&page, Some("page"));
-
-        // The pages' order.
-        let titles = ["Oldest First", "Newest First"].map(localized);
-        let order = gtk::DropDown::from_strings(&titles);
-        order.set_selected(newest_first() as u32);
-        let chosen = self.handler(|this, newest: bool| {
-            settings::set_bool_setting(PRINTER_NEWEST_FIRST, newest);
-            this.show_pages();
-            this.scroll_to_shown();
-        });
-        order.connect_selected_notify(move |order| chosen(order.selected() == 1));
-        let heading = gtk::Box::builder().spacing(6).margin_start(14).margin_end(8).build();
-        heading.append(&gtk::Label::builder().label(localized("Pages")).css_classes(["caption", "heading"]).hexpand(true).xalign(0.0).build());
-        heading.append(&order);
-        order.add_css_class("caption");
+        self.stack.add_named(&self.view, Some("page"));
+        let titles = gtk::Box::builder().orientation(vertical).valign(gtk::Align::Center).build();
+        titles.append(&title_label("Printer"));
+        titles.append(&self.place);
+        let header = header_bar(&titles, gtk::PackType::Start);
+        header.pack_start(&self.turning);
+        header.pack_end(&self.sizing);
+        let main = gtk::Box::new(vertical, 0);
+        main.append(&header);
+        main.append(&self.stack);
 
         let show_printer = self.handler(|this, ()| this.select_and_show(None));
         let click = gtk::GestureClick::new();
         click.connect_pressed(move |_, _, _, _| show_printer(()));
         self.printer_tile.add_controller(click);
 
-        // The buttons under them.
-        let eject = button("Eject Sheet");
+        // The sidebar: the pages' order in its header bar, and the buttons
+        // under the list.
+        let orders = gio::Menu::new();
+        orders.append(Some(localized("Oldest First")), Some(&format!("printer.order::{OLDEST}")));
+        orders.append(Some(localized("Newest First")), Some(&format!("printer.order::{NEWEST}")));
+        let order = gtk::MenuButton::builder()
+            .icon_name("view-sort-descending-symbolic")
+            .tooltip_text(localized("Sort Order"))
+            .menu_model(&orders)
+            .has_frame(false)
+            .build();
+        let header = header_bar(&title_label("Pages"), gtk::PackType::End);
+        header.pack_start(&order);
+
+        let eject = gtk::Button::builder().label(localized("Eject Sheet")).hexpand(true).build();
         let clicked = self.handler(|this, ()| this.eject());
         eject.connect_clicked(move |_| clicked(()));
-        let remove = button("Remove");
+        let remove = icon_button("user-trash-symbolic", "Remove");
         remove.set_action_name(Some("printer.remove"));
-        let row = gtk::Box::builder().spacing(8).homogeneous(true).build();
-        // As wide with either title, so that the column keeps its width.
-        self.export.set_label(localized("Export All…"));
-        self.export.set_width_request(self.export.preferred_size().1.width());
-        row.append(&remove);
-        row.append(&self.export);
-        let buttons = gtk::Box::builder().orientation(vertical).spacing(8).margin_top(8).margin_bottom(12).margin_start(12).margin_end(12).build();
+        let buttons = gtk::Box::builder().spacing(6).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
         buttons.append(&eject);
-        buttons.append(&row);
+        buttons.append(&self.export);
+        buttons.append(&remove);
 
-        let sidebar = gtk::Box::builder().orientation(vertical).spacing(6).width_request(SIDEBAR).hexpand(false).build();
-        self.printer_tile.set_margin_top(12);
-        sidebar.append(&self.printer_tile);
-        sidebar.append(&heading);
-        sidebar.append(&separator(gtk::Orientation::Horizontal));
+        let sidebar = gtk::Box::builder().orientation(vertical).css_classes(["printer-sidebar"]).build();
+        sidebar.append(&header);
         sidebar.append(&self.column);
         sidebar.append(&buttons);
 
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        content.append(&self.stack);
-        content.append(&separator(vertical));
-        content.append(&sidebar);
-        self.window.set_child(Some(&content));
+        self.paned.set_start_child(Some(&main));
+        self.paned.set_end_child(Some(&sidebar));
+        let width = settings::get(SECTION_PRINTER_WINDOW, SIDEBAR_WIDTH).and_then(|w| w.parse().ok()).unwrap_or(SIDEBAR);
+        self.paned.set_position(self.window.default_width() - width);
+        self.window.set_child(Some(&self.paned));
+        let hidden = self.handler(|this, ()| {
+            let width = this.paned.width() - this.paned.position();
+            settings::set(SECTION_PRINTER_WINDOW, SIDEBAR_WIDTH, Some(&width.to_string()));
+        });
+        self.window.connect_hide(move |_| hidden(()));
 
         // What the buttons and the pages' menu do.
         self.add_action("remove", |this| this.remove_selected());
         self.add_action("export-pdf", |this| this.export(PDF, write_pdf));
         self.add_action("export-png", |this| this.export(PNG, write_png));
+        let order = gio::SimpleAction::new_stateful("order", Some(glib::VariantTy::STRING), &(if newest_first() { NEWEST } else { OLDEST }).to_variant());
+        let chosen = self.handler(|this, newest: bool| {
+            settings::set_bool_setting(PRINTER_NEWEST_FIRST, newest);
+            this.show_pages();
+            this.scroll_to_shown();
+        });
+        order.connect_activate(move |order, to| {
+            if let Some(to) = to {
+                order.set_state(to);
+                chosen(to.str() == Some(NEWEST));
+            }
+        });
+        self.actions.add_action(&order);
         self.window.insert_action_group("printer", Some(&self.actions));
 
         self.connect_view();
@@ -560,13 +596,15 @@ impl PrinterWindow {
         });
     }
 
-    /// Puts the pages in the column, with their numbers.
+    /// Puts the printer and the pages in the column, with their numbers.
     fn show_pages(&self) {
         let listed = self.listed();
 
         while let Some(child) = self.pages.first_child() {
             self.pages.remove(&child);
         }
+
+        self.pages.append(&self.printer_tile);
 
         if listed.is_empty() {
             self.pages.append(&self.empty);
@@ -595,13 +633,13 @@ impl PrinterWindow {
     fn new_tile(&self, page: &Page) -> Tile {
         let (width, height, pixels) = page.thumbnail();
         let texture = grey_texture(*width as usize, *height as usize, pixels);
-        let picture = Canvas::new(THUMBNAIL.0, THUMBNAIL.1, move |canvas, snapshot| {
+        let picture = Canvas::with_shape(THUMBNAIL, *height as f32 / *width as f32, move |canvas, snapshot| {
             let (w, h) = canvas.size();
             draw_page(snapshot, &texture, &graphene::Rect::new(0.0, 0.0, w, h));
         });
         picture.add_css_class("page-picture");
         let label = gtk::Label::builder().css_classes(["caption"]).build();
-        let widget = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).halign(gtk::Align::Center).css_classes(["tile"]).build();
+        let widget = tile_box();
         widget.append(&picture);
         widget.append(&label);
 
@@ -658,7 +696,7 @@ impl PrinterWindow {
         mark(&self.printer_tile, state.viewing.is_none());
         let any = !state.selected.is_empty();
         let pages = !state.tiles.is_empty();
-        self.export.set_label(localized(if any { "Export…" } else { "Export All…" }));
+        self.export.set_tooltip_text(Some(localized(if any { "Export…" } else { "Export All…" })));
         self.export.set_sensitive(pages);
 
         for (name, enabled) in [("remove", any), ("export-pdf", pages), ("export-png", pages)] {
@@ -797,11 +835,15 @@ impl PrinterWindow {
         self.show_selection();
     }
 
-    /// Which page is shown, of how many, and the bar's buttons.
+    /// Which page is shown, of how many, and the buttons for it, which are
+    /// there only while one is shown.
     fn show_place(&self) {
         let pages = printed_pages::all();
         let state = self.state.borrow();
         let at = state.viewing.as_ref().and_then(|v| pages.iter().position(|page| page.id == v.page.id));
+        self.turning.set_visible(at.is_some());
+        self.sizing.set_visible(at.is_some());
+        self.place.set_visible(at.is_some());
         self.previous.set_sensitive(at.is_some_and(|i| i > 0));
         self.next.set_sensitive(at.is_some_and(|i| i + 1 < pages.len()));
 
@@ -873,6 +915,11 @@ impl PrinterWindow {
     fn draw_view(&self, canvas: &Canvas, snapshot: &gtk::Snapshot) {
         let state = &mut *self.state.borrow_mut();
         state.place_page(canvas.size());
+        let (width, height) = canvas.size();
+        let background = if canvas.is_light() { WALL_LIGHT } else { PAGE_BACKGROUND_DARK };
+        let (r, g, b, a) = channels(background);
+        let background = gdk::RGBA::new(r as f32, g as f32, b as f32, a as f32);
+        snapshot.append_color(&background, &graphene::Rect::new(0.0, 0.0, width, height));
 
         if let Some(v) = &state.viewing {
             let (width, height) = page_size(&v.texture, state.zoom);
@@ -895,20 +942,22 @@ impl PrinterWindow {
             sheet_height: sheet.height as f32,
             head_x: sheet.head.0 as f32,
             head_y: sheet.head.1 as f32,
+            light: canvas.is_light(),
         };
         let view = graphene::Rect::new(0.0, 0.0, width, height);
 
-        // The back layer, drawn again only when the size changes.
+        // The back layer, drawn again only when the size or the mode, light
+        // or dark, changes.
         let pixels = canvas.pixel_scale();
         let size = ((width * pixels).ceil() as i32, (height * pixels).ceil() as i32);
 
-        if state.behind.as_ref().is_none_or(|(drawn_for, _)| *drawn_for != size) {
+        if state.behind.as_ref().is_none_or(|(drawn_for, light, _)| (*drawn_for, *light) != (size, scene.light)) {
             let length = draw_into(&mut state.picture, |out| drawing::picture(&scene, BEHIND, out));
             let drawn = layer(canvas, &state.picture[..length], size, scale * pixels);
-            state.behind = drawn.inspect_err(|e| log!("drawing the printer: {e}")).ok().map(|texture| (size, texture));
+            state.behind = drawn.inspect_err(|e| log!("drawing the printer: {e}")).ok().map(|texture| (size, scene.light, texture));
         }
 
-        if let Some((_, texture)) = &state.behind {
+        if let Some((_, _, texture)) = &state.behind {
             snapshot.append_texture(texture, &view);
         }
 

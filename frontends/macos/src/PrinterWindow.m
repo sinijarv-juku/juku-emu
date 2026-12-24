@@ -10,13 +10,19 @@
 #import "Strings.m"
 
 // Window → Printer (spec §6.10): the sheet in the emulated Epson FX-800
-// coming out of it as it is printed, with the head over the line, and on
-// the right the pages printed, which can be shown in the printer's place,
+// coming out of it as it is printed, with the head over the line, and in a
+// sidebar the pages printed, which can be shown in the printer's place,
 // exported as PDF or PNG, and removed. The printing itself, and the pictures and files, are the core's
 // (core/src/printer/).
 
 // The sheet's units: 1/1440" across, 1/432" down.
 static const double kSheetX = 1440, kSheetY = 432;
+
+static BOOL isLight(NSAppearance *appearance)
+{
+    NSAppearanceName name = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    return ![name isEqualToString:NSAppearanceNameDarkAqua];
+}
 
 // A grey picture, 255 the paper, as an image.
 static CGImageRef greyImage(NSData *pixels, size_t width, size_t height)
@@ -118,10 +124,12 @@ static const size_t kBandRows = 64;
     JukuPrinterState _shown;    // the head's place as last drawn
     NSMutableData *_picture;    // reused between draws
     // The picture's back layer, drawn for one size of the view in pixels:
-    // it changes only with the size, and replaying it, the paper
-    // separator's ribs with their gradients, takes longer than the rest.
+    // it changes only with the size and with light or dark mode, and
+    // replaying it, the paper separator's ribs with their gradients, takes
+    // longer than the rest.
     CGImageRef _behind;
     NSSize _behindSize;
+    BOOL _behindLight;
 }
 
 - (instancetype)initWithMachine:(JukuMachine *)machine
@@ -147,6 +155,12 @@ static const size_t kBandRows = 64;
 - (BOOL)isFlipped
 {
     return YES;
+}
+
+// Its scroll view never scrolls, so nothing is drawn ahead for it.
++ (BOOL)isCompatibleWithResponsiveScrolling
+{
+    return NO;
 }
 
 // At most 120 frames a second, on a display that shows more: the head
@@ -184,6 +198,7 @@ static const size_t kBandRows = 64;
         .sheet_height = (float)_state.height,
         .head_x = (float)_state.head_x,
         .head_y = (float)_state.head_y,
+        .light = isLight([self effectiveAppearance]),
     };
 }
 
@@ -248,19 +263,20 @@ static const size_t kBandRows = 64;
 }
 
 // The back layer at the view's size in pixels, drawn the first time and
-// again only when the size changes, in the window's color space.
+// again only when the size or the mode changes, in the window's color space.
 - (CGImageRef)behindLayer:(const JukuPrinterScene *)scene
 {
     CGFloat backing = [[self window] backingScaleFactor] ?: 1;
     NSSize size = NSMakeSize(ceil(NSWidth([self bounds]) * backing), ceil(NSHeight([self bounds]) * backing));
 
-    if (_behind && NSEqualSizes(size, _behindSize)) {
+    if (_behind && NSEqualSizes(size, _behindSize) && scene->light == _behindLight) {
         return _behind;
     }
 
     CGImageRelease(_behind);
     _behind = NULL;
     _behindSize = size;
+    _behindLight = scene->light;
     CGColorSpaceRef space = [[[self window] colorSpace] CGColorSpace];
     CGColorSpaceRef sRGB = space ? NULL : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)size.width, (size_t)size.height, 8, 0, space ?: sRGB,
@@ -367,9 +383,9 @@ static const size_t kBandRows = 64;
 
 @end
 
-// The pages printed, as small pictures in a column that scrolls, under the
-// printer's tile (PrinterTileView). A click on a page shows it in the
-// printer's place.
+// The list in the sidebar: the printer, and under it the pages printed, as
+// small pictures as wide as the sidebar allows. A click on a page shows it
+// in the printer's place, and a click on the printer shows the printer.
 @interface PageStackView: NSView
 @property(nonatomic, copy) NSArray<PrintedPage *> *pages;
 @property(nonatomic, copy) NSSet<PrintedPage *> *selection;
@@ -378,7 +394,9 @@ static const size_t kBandRows = 64;
 @property(nonatomic, copy) void (^selectionChanged)(void);
 @property(nonatomic, copy) void (^show)(PrintedPage *page);
 @property(nonatomic, copy) NSMenu * (^contextMenu)(void);
-// Scrolls the column so that a page, with its number, is in view.
+// Lays the list out for the size of its scroll view.
+- (void)layOut;
+// Scrolls the list so that a page, with its number, is in view.
 - (void)scrollToPage:(PrintedPage *)page;
 @end
 
@@ -387,7 +405,9 @@ static const size_t kBandRows = 64;
     PrintedPage *_anchor;
 }
 
-static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHeight = 64;
+// Around the pictures, and what a selected one's background covers.
+static const CGFloat kThumbMargin = 28, kThumbGap = 14, kLabel = 20, kSelected = 6;
+static const CGFloat kSheetShape = 297.0 / 210, kPrinterShape = 0.6;
 
 - (BOOL)isFlipped
 {
@@ -396,13 +416,37 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
 
 - (CGFloat)thumbWidth
 {
-    return round(kThumbHeight * 210 / 297);
+    return MAX(NSWidth([self bounds]) - 2 * kThumbMargin, 60);
 }
 
-// Where the pages start, with room above for the first one's selection.
+- (NSRect)printerRect
+{
+    CGFloat width = [self thumbWidth];
+    return NSMakeRect(kThumbMargin, kSelected + 2, width, round(width * kPrinterShape));
+}
+
+// Where the pages start, under the printer.
 - (CGFloat)pagesTop
 {
-    return 8;
+    return NSMaxY([self printerRect]) + kLabel + kThumbGap;
+}
+
+- (NSRect)rectForIndex:(NSInteger)i
+{
+    CGFloat width = [self thumbWidth], height = round(width * kSheetShape);
+    return NSMakeRect(kThumbMargin, [self pagesTop] + i * (height + kLabel + kThumbGap), width, height);
+}
+
+- (void)layOut
+{
+    NSScrollView *scroll = [self enclosingScrollView];
+    NSSize clip = [[scroll contentView] bounds].size;
+    NSEdgeInsets insets = [scroll contentInsets];
+    // The pictures' sizes follow the width.
+    [self setFrameSize:NSMakeSize(clip.width, NSHeight([self frame]))];
+    CGFloat bottom = NSMinY([self rectForIndex:(NSInteger)[_pages count]]);
+    [self setFrameSize:NSMakeSize(clip.width, MAX(bottom, clip.height - insets.top - insets.bottom))];
+    [self setNeedsDisplay:YES];
 }
 
 - (void)setPages:(NSArray<PrintedPage *> *)pages
@@ -412,11 +456,7 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     NSMutableSet *kept = [_selection mutableCopy];
     [kept intersectSet:[NSSet setWithArray:_pages]];
     _selection = [kept copy] ?: [NSSet set];
-    NSInteger count = (NSInteger)[_pages count];
-    CGFloat height = [self pagesTop] + count * (kThumbHeight + kLabel + kThumbGap);
-    NSSize clip = [[self superview] bounds].size;
-    [self setFrameSize:NSMakeSize(clip.width, MAX(height, clip.height))];
-    [self setNeedsDisplay:YES];
+    [self layOut];
 }
 
 - (void)setSelection:(NSSet<PrintedPage *> *)selection
@@ -432,10 +472,12 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     [self setNeedsDisplay:YES];
 }
 
-- (NSRect)rectForIndex:(NSInteger)i
+// What the background of a selected picture covers: the picture and its label.
+static NSRect selectedRect(NSRect picture)
 {
-    return NSMakeRect(round((NSWidth([self bounds]) - [self thumbWidth]) / 2), [self pagesTop] + i * (kThumbHeight + kLabel + kThumbGap),
-                      [self thumbWidth], kThumbHeight);
+    NSRect rect = NSInsetRect(picture, -kSelected, -kSelected);
+    rect.size.height += kLabel - 2;
+    return rect;
 }
 
 - (void)scrollToPage:(PrintedPage *)page
@@ -443,16 +485,14 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     NSUInteger i = [_pages indexOfObject:page];
 
     if (i != NSNotFound) {
-        NSRect rect = NSInsetRect([self rectForIndex:(NSInteger)i], 0, -4);
-        rect.size.height += kLabel;
-        [self scrollRectToVisible:rect];
+        [self scrollRectToVisible:NSInsetRect(selectedRect([self rectForIndex:(NSInteger)i]), 0, -4)];
     }
 }
 
 - (NSInteger)indexAt:(NSPoint)point
 {
     for (NSInteger i = 0; i < (NSInteger)[_pages count]; i++) {
-        if (NSPointInRect(point, NSInsetRect([self rectForIndex:i], -4, -4))) {
+        if (NSPointInRect(point, selectedRect([self rectForIndex:i]))) {
             return i;
         }
     }
@@ -460,24 +500,57 @@ static const CGFloat kThumbHeight = 150, kThumbGap = 14, kLabel = 18, kPrinterHe
     return -1;
 }
 
-static void drawPageLabel(NSString *text, NSRect under)
+static void drawPageLabel(NSString *text, NSRect under, BOOL selected)
 {
     NSDictionary *label = @{
         NSFontAttributeName: [NSFont systemFontOfSize:[NSFont smallSystemFontSize]],
-        NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+        NSForegroundColorAttributeName: selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor],
     };
     NSSize size = [text sizeWithAttributes:label];
     [text drawAtPoint:NSMakePoint(round(NSMidX(under) - size.width / 2), NSMaxY(under) + 4) withAttributes:label];
 }
 
+// The accent color in light mode, where the selection color, a darker shade
+// of it, is heavy beside the light sidebar.
 static void drawPageSelected(NSRect rect)
 {
-    [[NSColor selectedContentBackgroundColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, -4, -4) xRadius:4 yRadius:4] fill];
+    BOOL light = isLight([NSAppearance currentDrawingAppearance]);
+    [(light ? [NSColor controlAccentColor] : [NSColor selectedContentBackgroundColor]) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:selectedRect(rect) xRadius:8 yRadius:8] fill];
+}
+
+// The printer: its symbol on a tile.
+- (void)drawPrinter
+{
+    NSRect printer = [self printerRect];
+    BOOL selected = _shown == nil;
+
+    if (selected) {
+        drawPageSelected(printer);
+    }
+
+    // Selected in light mode, the tile is lighter than its background.
+    BOOL bright = selected && isLight([self effectiveAppearance]);
+    [[NSColor colorWithWhite:bright ? 1 : 0.5 alpha:0.2] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:printer xRadius:4 yRadius:4] fill];
+    NSColor *ink = selected ? [NSColor whiteColor] : [NSColor secondaryLabelColor];
+    NSImageSymbolConfiguration *config = [[NSImageSymbolConfiguration configurationWithPointSize:32 weight:NSFontWeightRegular]
+        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:ink]];
+    NSImage *symbol = [[NSImage imageWithSystemSymbolName:@"printer" accessibilityDescription:localized(@"Printer")] imageWithSymbolConfiguration:config];
+    NSSize size = [symbol size];
+    [symbol drawInRect:NSMakeRect(round(NSMidX(printer) - size.width / 2), round(NSMidY(printer) - size.height / 2), size.width, size.height)
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:YES
+                 hints:nil];
+    drawPageLabel(localized(@"Printer"), printer, selected);
 }
 
 - (void)drawRect:(NSRect)dirtyRect
 {
+    [self drawPrinter];
+
     if ([_pages count] == 0) {
         NSMutableParagraphStyle *centered = [[NSMutableParagraphStyle alloc] init];
         [centered setAlignment:NSTextAlignmentCenter];
@@ -500,11 +573,13 @@ static void drawPageSelected(NSRect rect)
     for (NSInteger i = 0; i < (NSInteger)[_pages count]; i++) {
         NSRect rect = [self rectForIndex:i];
 
-        if (!NSIntersectsRect(NSInsetRect(rect, -6, -6 - kLabel), dirtyRect)) {
+        if (!NSIntersectsRect(selectedRect(rect), dirtyRect)) {
             continue;
         }
 
-        if ([_selection containsObject:_pages[i]]) {
+        BOOL selected = [_selection containsObject:_pages[i]];
+
+        if (selected) {
             drawPageSelected(rect);
         }
 
@@ -520,7 +595,7 @@ static void drawPageSelected(NSRect rect)
         [[_pages[i] thumbnail] drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:@{
             NSImageHintInterpolation: @(NSImageInterpolationHigh),
         }];
-        drawPageLabel([NSString stringWithFormat:localized(@"Page %ld"), (long)[_pages[i] number]], rect);
+        drawPageLabel([NSString stringWithFormat:localized(@"Page %ld"), (long)[_pages[i] number]], rect, selected);
     }
 }
 
@@ -548,9 +623,16 @@ static void drawPageSelected(NSRect rect)
 // clicked to this one; the page clicked is shown.
 - (void)mouseDown:(NSEvent *)event
 {
-    NSInteger i = [self indexAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSInteger i = [self indexAt:point];
 
     if (i < 0) {
+        if (NSPointInRect(point, selectedRect([self printerRect]))) {
+            _anchor = nil;
+            [self select:[NSSet set]];
+            [self showPage:nil];
+        }
+
         return;
     }
 
@@ -617,82 +699,16 @@ static void drawPageSelected(NSRect rect)
 
 @end
 
-// The printer's tile at the top of the column, which stays in place as the
-// pages scroll: the printer's symbol, on the selection color while the
-// printer is shown. A click on it shows the printer.
-@interface PrinterTileView: NSView
-@property(nonatomic) BOOL selected;
-@property(nonatomic, copy) void (^clicked)(void);
-+ (CGFloat)height;
-@end
-
-@implementation PrinterTileView
-
-// Its height: the tile with a gap above it and its label under it.
-+ (CGFloat)height
-{
-    return kThumbGap + kPrinterHeight + kLabel;
-}
-
-- (BOOL)isFlipped
-{
-    return YES;
-}
-
-- (void)setSelected:(BOOL)selected
-{
-    _selected = selected;
-    [self setNeedsDisplay:YES];
-}
-
-- (NSRect)tileRect
-{
-    CGFloat width = round(kThumbHeight * 210 / 297);
-    return NSMakeRect(round((NSWidth([self bounds]) - width) / 2), kThumbGap, width, kPrinterHeight);
-}
-
-- (void)drawRect:(NSRect)dirtyRect
-{
-    NSRect printer = [self tileRect];
-
-    if (_selected) {
-        drawPageSelected(printer);
-    }
-
-    [[NSColor colorWithWhite:0.5 alpha:0.2] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:printer xRadius:4 yRadius:4] fill];
-    NSImageSymbolConfiguration *config = [[NSImageSymbolConfiguration configurationWithPointSize:28 weight:NSFontWeightRegular]
-        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:[NSColor labelColor]]];
-    NSImage *symbol = [[NSImage imageWithSystemSymbolName:@"printer" accessibilityDescription:localized(@"Printer")] imageWithSymbolConfiguration:config];
-    NSSize size = [symbol size];
-    [symbol drawInRect:NSMakeRect(round(NSMidX(printer) - size.width / 2), round(NSMidY(printer) - size.height / 2), size.width, size.height)
-              fromRect:NSZeroRect
-             operation:NSCompositingOperationSourceOver
-              fraction:1
-        respectFlipped:YES
-                 hints:nil];
-    drawPageLabel(localized(@"Printer"), printer);
-}
-
-- (void)mouseDown:(NSEvent *)event
-{
-    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-
-    if (NSPointInRect(point, NSInsetRect([self tileRect], -4, -4)) && _clicked) {
-        _clicked();
-    }
-}
-
-@end
-
 // The page in the viewer: the sheet, with a margin of the viewer's grey
-// round it, at the size of the paper in points. A click on it gives the
-// window the keyboard, for the arrow keys, which turn the pages, and
-// Command-+ and Command-−, which zoom.
+// round it, at the size of the paper in points. The window has the keyboard
+// while it is shown or after a click on it, for the arrow keys, which turn
+// the pages, Command-+ and Command-−, which zoom, and Esc, which shows the
+// printer.
 @interface PageCanvas: NSView
 @property(nonatomic, strong) NSImage *image;
 @property(nonatomic, copy) void (^turn)(NSInteger by);
 @property(nonatomic, copy) void (^zoom)(CGFloat by);
+@property(nonatomic, copy) void (^back)(void);
 @end
 
 @implementation PageCanvas
@@ -739,6 +755,14 @@ static const CGFloat kCanvasMargin = 16;
     }];
 }
 
+// Esc, which would close the panel.
+- (void)cancelOperation:(id)sender
+{
+    if (_back) {
+        _back();
+    }
+}
+
 - (void)keyDown:(NSEvent *)event
 {
     NSString *keys = [event charactersIgnoringModifiers];
@@ -748,6 +772,8 @@ static const CGFloat kCanvasMargin = 16;
         _turn(-1);
     } else if (key == NSRightArrowFunctionKey && _turn) {
         _turn(1);
+    } else if (key == 0x1B) {
+        [self cancelOperation:nil];
     } else {
         [super keyDown:event];
     }
@@ -775,7 +801,16 @@ static const CGFloat kCanvasMargin = 16;
 
 @end
 
-// Keeps the page in the middle of the view while it is smaller than it.
+// Scrolls to the top of the document, under the toolbar's edge.
+static void scrollToTop(NSScrollView *scroll)
+{
+    CGFloat top = [scroll contentInsets].top / [scroll magnification];
+    [[scroll contentView] scrollToPoint:NSMakePoint(NSMinX([[scroll contentView] bounds]), -top)];
+    [scroll reflectScrolledClipView:[scroll contentView]];
+}
+
+// Keeps the page in the middle of the view while it is smaller than it: of
+// the part of the view that the toolbar does not cover.
 @interface CenteringClipView: NSClipView
 @end
 
@@ -785,16 +820,31 @@ static const CGFloat kCanvasMargin = 16;
 {
     NSRect bounds = [super constrainBoundsRect:proposedBounds];
     NSRect document = [[self documentView] frame];
+    CGFloat top = [self contentInsets].top * NSHeight([self bounds]) / MAX(NSHeight([self frame]), 1);
 
     if (NSWidth(bounds) > NSWidth(document)) {
         bounds.origin.x = round((NSWidth(document) - NSWidth(bounds)) / 2);
     }
 
-    if (NSHeight(bounds) > NSHeight(document)) {
-        bounds.origin.y = round((NSHeight(document) - NSHeight(bounds)) / 2);
+    if (NSHeight(bounds) - top > NSHeight(document)) {
+        bounds.origin.y = round((NSHeight(document) - NSHeight(bounds) - top) / 2);
     }
 
     return bounds;
+}
+
+@end
+
+// Holds the printer still, with its top under the toolbar.
+@interface FixedClipView: NSClipView
+@end
+
+@implementation FixedClipView
+
+- (NSRect)constrainBoundsRect:(NSRect)proposedBounds
+{
+    proposedBounds.origin = NSZeroPoint;
+    return proposedBounds;
 }
 
 @end
@@ -805,30 +855,36 @@ typedef NS_ENUM(NSInteger, PageFit) {
     PageFitNone,     // zoomed by hand
 };
 
-// A printed page, large, in the printer's place: a bar above it turns the
-// pages and zooms, to the page's width (as it is first shown), to the whole
-// page, or in and out; pinching zooms too.
+// A printed page, large, in the printer's place. The controls in the
+// toolbar turn the pages and zoom, to the page's width (as it is first
+// shown), to the whole page, or in and out; pinching zooms too.
 @interface PageViewer: NSObject
 // `pages` gives the pages in the order printed.
 - (instancetype)initWithPages:(NSArray<PrintedPage *> * (^)(void))pages;
 @property(nonatomic, readonly) NSView *view;
-// Asks for another page to be shown, by Previous or Next.
+// The toolbar's items for the page: turning, zooming and fitting.
+@property(nonatomic, readonly) NSArray<NSToolbarItem *> *items;
+// Asks for another page to be shown, by Previous or Next, or with nil for
+// the printer.
 @property(nonatomic, copy) void (^turned)(PrintedPage *page);
+// Shows a page, or with nil none, while the printer is shown.
 - (void)showPage:(PrintedPage *)page;
 // After pages were printed or removed.
 - (void)pagesChanged;
+// Gives the window the keyboard, for the page's keys.
+- (void)takeKeyboard;
 @end
 
 @implementation PageViewer {
     NSArray<PrintedPage *> * (^_pages)(void);
     NSScrollView *_scroll;
     PageCanvas *_canvas;
-    PrintedPage *_page;
+    PrintedPage *_page;         // the page shown, or nil for the printer
+    PrintedPage *_drawn;        // the page on the canvas
     PageFit _fit;
-    NSSegmentedControl *_turn;
-    NSSegmentedControl *_zoom;
-    NSSegmentedControl *_fitControl;
-    NSTextField *_label;
+    NSToolbarItemGroup *_turn;
+    NSToolbarItemGroup *_zoom;
+    NSToolbarItemGroup *_fitControl;
 }
 
 // 200 dpi: the dots are round on a Retina screen up to about 1.4×.
@@ -837,6 +893,31 @@ static const uint32_t kViewerDpi = 200;
 static NSImage *symbol(NSString *name, NSString *description)
 {
     return [NSImage imageWithSystemSymbolName:name accessibilityDescription:localized(description)];
+}
+
+// Buttons of the toolbar that belong together, each with a symbol and a
+// title, which is its tooltip and its item in the toolbar's overflow menu.
+static NSToolbarItemGroup *toolbarGroup(NSString *identifier, NSArray<NSString *> *symbols, NSArray<NSString *> *titles,
+                                        NSToolbarItemGroupSelectionMode mode, id target, SEL action)
+{
+    NSMutableArray *images = [NSMutableArray array], *labels = [NSMutableArray array];
+
+    for (NSUInteger i = 0; i < [symbols count]; i++) {
+        [images addObject:symbol(symbols[i], titles[i])];
+        [labels addObject:localized(titles[i])];
+    }
+
+    NSToolbarItemGroup *group = [NSToolbarItemGroup groupWithItemIdentifier:identifier images:images selectionMode:mode labels:labels
+                                                                     target:target
+                                                                     action:action];
+    [group setAutovalidates:NO];
+
+    for (NSUInteger i = 0; i < [labels count]; i++) {
+        [[group subitems][i] setToolTip:labels[i]];
+        [[group subitems][i] setAutovalidates:NO];
+    }
+
+    return group;
 }
 
 - (instancetype)initWithPages:(NSArray<PrintedPage *> * (^)(void))pages
@@ -854,6 +935,9 @@ static NSImage *symbol(NSString *name, NSString *description)
         [_canvas setZoom:^(CGFloat by) {
             [weakSelf zoomBy:by];
         }];
+        [_canvas setBack:^{
+            [weakSelf goBack];
+        }];
         _scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
         [_scroll setContentView:[[CenteringClipView alloc] initWithFrame:NSZeroRect]];
         [_scroll setDocumentView:_canvas];
@@ -863,61 +947,27 @@ static NSImage *symbol(NSString *name, NSString *description)
         [_scroll setAllowsMagnification:YES];
         [_scroll setMinMagnification:0.25];
         [_scroll setMaxMagnification:6];
-        [_scroll setBackgroundColor:[NSColor colorWithWhite:0.3 alpha:1]];
-        [_scroll setTranslatesAutoresizingMaskIntoConstraints:NO];
+        // In light mode the printer's wall (`WALL_LIGHT`, printer::drawing).
+        [_scroll setBackgroundColor:[NSColor colorWithName:nil dynamicProvider:^(NSAppearance *appearance) {
+            return isLight(appearance) ? [NSColor colorWithSRGBRed:0xD3 / 255.0 green:0xD6 / 255.0 blue:0xDA / 255.0 alpha:1]
+                                       : [NSColor colorWithWhite:0.3 alpha:1];
+        }]];
         [_scroll setPostsFrameChangedNotifications:YES];
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         [center addObserver:self selector:@selector(magnified:) name:NSScrollViewDidEndLiveMagnifyNotification object:_scroll];
         [center addObserver:self selector:@selector(resized:) name:NSViewFrameDidChangeNotification object:_scroll];
 
-        _turn = [NSSegmentedControl segmentedControlWithImages:@[symbol(@"chevron.left", @"Previous Page"), symbol(@"chevron.right", @"Next Page")]
-                                                  trackingMode:NSSegmentSwitchTrackingMomentary
-                                                        target:self
-                                                        action:@selector(turnClicked:)];
-        [_turn setToolTip:localized(@"Previous Page") forSegment:0];
-        [_turn setToolTip:localized(@"Next Page") forSegment:1];
-        _label = [NSTextField labelWithString:@""];
-        [_label setTextColor:[NSColor secondaryLabelColor]];
-        _zoom = [NSSegmentedControl segmentedControlWithImages:@[symbol(@"minus.magnifyingglass", @"Zoom Out"), symbol(@"plus.magnifyingglass", @"Zoom In")]
-                                                  trackingMode:NSSegmentSwitchTrackingMomentary
-                                                        target:self
-                                                        action:@selector(zoomClicked:)];
-        [_zoom setToolTip:localized(@"Zoom Out") forSegment:0];
-        [_zoom setToolTip:localized(@"Zoom In") forSegment:1];
-        _fitControl = [NSSegmentedControl segmentedControlWithLabels:@[localized(@"Fit Page"), localized(@"Fit Width")]
-                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                              target:self
-                                                              action:@selector(fitClicked:)];
+        _view = _scroll;
 
-        NSStackView *bar = [[NSStackView alloc] initWithFrame:NSZeroRect];
-        [bar addView:_turn inGravity:NSStackViewGravityLeading];
-        [bar addView:_label inGravity:NSStackViewGravityLeading];
-        [bar addView:_zoom inGravity:NSStackViewGravityTrailing];
-        [bar addView:_fitControl inGravity:NSStackViewGravityTrailing];
-        [bar setSpacing:10];
-        [bar setEdgeInsets:NSEdgeInsetsMake(8, 12, 8, 12)];
-        [bar setTranslatesAutoresizingMaskIntoConstraints:NO];
-        NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 1)];
-        [line setBoxType:NSBoxSeparator];
-        [line setTranslatesAutoresizingMaskIntoConstraints:NO];
-
-        _view = [[NSView alloc] initWithFrame:NSZeroRect];
-        [_view addSubview:bar];
-        [_view addSubview:line];
-        [_view addSubview:_scroll];
-        [NSLayoutConstraint activateConstraints:@[
-            [[bar topAnchor] constraintEqualToAnchor:[_view topAnchor]],
-            [[bar leadingAnchor] constraintEqualToAnchor:[_view leadingAnchor]],
-            [[bar trailingAnchor] constraintEqualToAnchor:[_view trailingAnchor]],
-            [[line topAnchor] constraintEqualToAnchor:[bar bottomAnchor]],
-            [[line leadingAnchor] constraintEqualToAnchor:[_view leadingAnchor]],
-            [[line trailingAnchor] constraintEqualToAnchor:[_view trailingAnchor]],
-            [[line heightAnchor] constraintEqualToConstant:1],
-            [[_scroll topAnchor] constraintEqualToAnchor:[line bottomAnchor]],
-            [[_scroll leadingAnchor] constraintEqualToAnchor:[_view leadingAnchor]],
-            [[_scroll trailingAnchor] constraintEqualToAnchor:[_view trailingAnchor]],
-            [[_scroll bottomAnchor] constraintEqualToAnchor:[_view bottomAnchor]],
-        ]];
+        _turn = toolbarGroup(@"turn", @[@"chevron.left", @"chevron.right"], @[@"Previous Page", @"Next Page"],
+                             NSToolbarItemGroupSelectionModeMomentary, self, @selector(turnClicked:));
+        _zoom = toolbarGroup(@"zoom", @[@"minus.magnifyingglass", @"plus.magnifyingglass"], @[@"Zoom Out", @"Zoom In"],
+                             NSToolbarItemGroupSelectionModeMomentary, self, @selector(zoomClicked:));
+        _fitControl = toolbarGroup(@"fit", @[@"rectangle.portrait.arrowtriangle.2.outward", @"arrow.left.and.right.square"],
+                                   @[@"Fit Page", @"Fit Width"], NSToolbarItemGroupSelectionModeSelectAny, self, @selector(fitClicked:));
+        // The first into the overflow menu: the sidebar turns the pages too.
+        [_turn setVisibilityPriority:NSToolbarItemVisibilityPriorityLow];
+        _items = @[_turn, _zoom, _fitControl];
         [self updateControls];
     }
 
@@ -933,27 +983,40 @@ static NSImage *symbol(NSString *name, NSString *description)
 {
     NSArray<PrintedPage *> *pages = _pages();
     NSUInteger i = _page ? [pages indexOfObject:_page] : NSNotFound;
-    [_turn setEnabled:i != NSNotFound && i > 0 forSegment:0];
-    [_turn setEnabled:i != NSNotFound && i + 1 < [pages count] forSegment:1];
-    [_label setStringValue:i != NSNotFound ? [NSString stringWithFormat:localized(@"Page %ld of %ld"), (long)i + 1, (long)[pages count]] : @""];
-    [_fitControl setSelected:_fit == PageFitPage forSegment:0];
-    [_fitControl setSelected:_fit == PageFitWidth forSegment:1];
+    [[_turn subitems][0] setEnabled:i != NSNotFound && i > 0];
+    [[_turn subitems][1] setEnabled:i != NSNotFound && i + 1 < [pages count]];
+
+    for (NSToolbarItem *item in [[_zoom subitems] arrayByAddingObjectsFromArray:[_fitControl subitems]]) {
+        [item setEnabled:_page != nil];
+    }
+
+    [_fitControl setSelected:[self fits:PageFitPage] atIndex:0];
+    [_fitControl setSelected:[self fits:PageFitWidth] atIndex:1];
 }
 
-- (void)turnClicked:(NSSegmentedControl *)sender
+- (void)turnClicked:(NSToolbarItemGroup *)sender
 {
-    [self turnBy:[sender selectedSegment] == 0 ? -1 : 1];
+    [self turnBy:[sender selectedIndex] == 0 ? -1 : 1];
 }
 
-- (void)zoomClicked:(NSSegmentedControl *)sender
+- (void)zoomClicked:(NSToolbarItemGroup *)sender
 {
-    [self zoomBy:[sender selectedSegment] == 0 ? 0.8 : 1.25];
+    [self zoomBy:[sender selectedIndex] == 0 ? 0.8 : 1.25];
 }
 
-- (void)fitClicked:(NSSegmentedControl *)sender
+// Whether a page is shown fitted so.
+- (BOOL)fits:(PageFit)fit
 {
-    _fit = [sender selectedSegment] == 0 ? PageFitPage : PageFitWidth;
-    [self fitKeepingTop:NO];
+    return _page && _fit == fit;
+}
+
+// One of the two is on, or neither while the page is zoomed by hand, which
+// a group that selects one cannot show. So the group lets each be turned on
+// and off, and the one clicked is the one that has changed.
+- (void)fitClicked:(NSToolbarItemGroup *)sender
+{
+    _fit = [sender isSelectedAtIndex:0] != [self fits:PageFitPage] ? PageFitPage : PageFitWidth;
+    [self fitKeepingTop:YES];
     [self updateControls];
 }
 
@@ -963,13 +1026,30 @@ static NSImage *symbol(NSString *name, NSString *description)
 {
     if (page != _page) {
         _page = page;
+    }
+
+    if (page && page != _drawn) {
+        _drawn = page;
         [_canvas setImage:[page imageAtDpi:kViewerDpi]];
         [_view layoutSubtreeIfNeeded];
         [self fitKeepingTop:NO];
-        [_canvas scrollPoint:NSZeroPoint];
+        scrollToTop(_scroll);
     }
 
     [self updateControls];
+}
+
+- (void)goBack
+{
+    if (_turned) {
+        _turned(nil);
+    }
+}
+
+- (void)takeKeyboard
+{
+    [[_canvas window] makeKeyWindow];
+    [[_canvas window] makeFirstResponder:_canvas];
 }
 
 - (void)turnBy:(NSInteger)by
@@ -996,15 +1076,20 @@ static NSImage *symbol(NSString *name, NSString *description)
         return;
     }
 
+    // The part of the view that the toolbar does not cover.
     NSSize view = [_scroll contentSize];
+    CGFloat top = [_scroll contentInsets].top;
+    view.height -= top;
     NSSize page = [_canvas frame].size;
     CGFloat across = view.width / page.width;
     CGFloat magnification = _fit == PageFitWidth ? across : MIN(across, view.height / page.height);
-    NSRect visible = [_scroll documentVisibleRect];
+    NSClipView *clip = [_scroll contentView];
+    CGFloat line = NSMinY([clip bounds]) + top / [_scroll magnification];
     [_scroll setMagnification:magnification];
 
     if (keepTop) {
-        [_canvas scrollPoint:NSMakePoint(0, NSMinY(visible))];
+        [clip scrollToPoint:[clip constrainBoundsRect:NSMakeRect(0, line - top / magnification, NSWidth([clip bounds]), NSHeight([clip bounds]))].origin];
+        [_scroll reflectScrolledClipView:clip];
     }
 }
 
@@ -1029,7 +1114,7 @@ static NSImage *symbol(NSString *name, NSString *description)
 
 @end
 
-@interface PrinterWindow: NSObject<NSWindowDelegate>
+@interface PrinterWindow: NSObject<NSWindowDelegate, NSToolbarDelegate>
 - (instancetype)initWithMachine:(JukuMachine *)machine;
 // Shows the window, or closes it if it is open.
 - (void)toggle;
@@ -1041,17 +1126,20 @@ static NSImage *symbol(NSString *name, NSString *description)
 - (void)machineRestored;
 @end
 
-// The column of pages on the right.
-static const CGFloat kSidebarWidth = 210;
+// The sidebar's width at first, and as it can be dragged.
+static const CGFloat kSidebarWidth = 200, kSidebarMin = 160, kSidebarMax = 320;
+// The printer's, or a page's, least width.
+static const CGFloat kPrinterMin = 340;
 
 @implementation PrinterWindow {
     JukuMachine *_machine;
     NSPanel *_window;
+    NSVisualEffectView *_glass;                 // the sidebar's frosted glass
     PaperView *_paper;
-    PrinterTileView *_tile;
+    NSScrollView *_printer;                     // the printer's view, under the toolbar
     PageStackView *_stack;
-    NSPopUpButton *_order;
-    NSButton *_export;
+    NSMenuToolbarItem *_order;
+    NSToolbarItem *_export;
     NSButton *_remove;
     NSMutableArray<PrintedPage *> *_pages;      // in the order printed
     PageViewer *_viewer;
@@ -1137,45 +1225,106 @@ static const CGFloat kSidebarWidth = 210;
 static NSButton *button(NSString *title, id target, SEL action)
 {
     NSButton *b = [NSButton buttonWithTitle:localized(title) target:target action:action];
-    [b setControlSize:NSControlSizeRegular];
+    [b setControlSize:NSControlSizeLarge];
+
+    if (@available(macOS 26, *)) {
+        [b setBezelStyle:NSBezelStyleGlass];
+    }
+
     return b;
 }
 
+static NSViewController *controller(NSView *view)
+{
+    NSViewController *controller = [[NSViewController alloc] init];
+    [controller setView:view];
+    return controller;
+}
+
+// Subviews that fill `view`, up to the window's top edge, under the toolbar.
+static void fill(NSView *view, NSArray<NSView *> *subviews)
+{
+    for (NSView *subview in subviews) {
+        [subview setFrame:[view bounds]];
+        [subview setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+        [view addSubview:subview];
+    }
+}
+
+// The window is laid out as Preview's is, but with the sidebar on the right:
+// Preview's holds what the window shows, and this one what the printer has
+// put out. It reaches from the top of the window to its bottom, and it and
+// what is beside it, the printer or a page, scroll under the toolbar.
 - (void)build
 {
-    _paper = [[PaperView alloc] initWithMachine:_machine];
-    [_paper setTranslatesAutoresizingMaskIntoConstraints:NO];
+    // A panel that becomes key only for what needs the keyboard (the save
+    // panel), so that the emulator window keeps it and typing goes on.
+    _window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 560 + kSidebarWidth, 620)
+                                         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
+                                                   NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
+                                           backing:NSBackingStoreBuffered
+                                             defer:YES];
+    [_window setBecomesKeyOnlyIfNeeded:YES];
+    [_window setFloatingPanel:NO];
+    [_window setHidesOnDeactivate:NO];
+    [_window setTitle:localized(@"Printer")];
+    [_window setReleasedWhenClosed:NO];
+    [_window setDelegate:self];
 
+    NSSplitViewItem *sidebar = [NSSplitViewItem inspectorWithViewController:controller([self buildSidebar])];
+    [sidebar setMinimumThickness:kSidebarMin];
+    [sidebar setMaximumThickness:kSidebarMax];
+    [sidebar setCanCollapse:NO];
+    NSSplitViewItem *content = [NSSplitViewItem splitViewItemWithViewController:controller([self buildContent])];
+    [content setMinimumThickness:kPrinterMin];
+    [self addButtonsTo:sidebar];
+    NSSplitViewController *split = [[NSSplitViewController alloc] init];
+    [split addSplitViewItem:content];
+    [split addSplitViewItem:sidebar];
+    [_window setContentViewController:split];
+    [_window setContentSize:NSMakeSize(560 + kSidebarWidth, 620)];
+    [_window setContentMinSize:NSMakeSize(kPrinterMin + kSidebarMin, 400)];
+    [[split splitView] setPosition:560 ofDividerAtIndex:0];
+    [[split splitView] setAutosaveName:@"Printer"];
+
+    _order = [[NSMenuToolbarItem alloc] initWithItemIdentifier:@"order"];
+    [_order setImage:symbol(@"arrow.up.arrow.down", @"Sort Order")];
+    [_order setLabel:localized(@"Sort Order")];
+    [_order setToolTip:[_order label]];
+    NSMenu *orders = [[NSMenu alloc] initWithTitle:@""];
+    [orders addItemWithTitle:localized(@"Oldest First") action:@selector(orderChanged:) keyEquivalent:@""];
+    [orders addItemWithTitle:localized(@"Newest First") action:@selector(orderChanged:) keyEquivalent:@""];
+
+    for (NSMenuItem *item in [orders itemArray]) {
+        [item setTarget:self];
+        [item setTag:[orders indexOfItem:item]];
+    }
+
+    [_order setMenu:orders];
+    _export = [[NSToolbarItem alloc] initWithItemIdentifier:@"export"];
+    [_export setImage:symbol(@"square.and.arrow.up", @"Export…")];
+    [_export setBordered:YES];
+    [_export setAutovalidates:NO];
+    [_export setTarget:self];
+    [_export setAction:@selector(exportPages:)];
+
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"Printer"];
+    [toolbar setDelegate:self];
+    [toolbar setDisplayMode:NSToolbarDisplayModeIconOnly];
+    [toolbar setAllowsUserCustomization:NO];
+    [_window setToolbarStyle:NSWindowToolbarStyleUnified];
+    [_window setToolbar:toolbar];
+
+    [[_window contentView] layoutSubtreeIfNeeded];
+    [self showPages];
+    [self updateButtons];
+    scrollToTop([_stack enclosingScrollView]);
+}
+
+// The printer and the pages, over frosted glass.
+- (NSView *)buildSidebar
+{
     __weak PrinterWindow *weakSelf = self;
-    _tile = [[PrinterTileView alloc] initWithFrame:NSZeroRect];
-    [_tile setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [_tile setSelected:YES];
-    [_tile setClicked:^{
-        [weakSelf selectAndShow:nil];
-    }];
-
-    // Over the pages, their order: the first printed at the top, or the
-    // last.
-    NSTextField *pagesLabel = [NSTextField labelWithString:localized(@"Pages")];
-    [pagesLabel setFont:[NSFont boldSystemFontOfSize:[NSFont smallSystemFontSize]]];
-    [pagesLabel setTextColor:[NSColor secondaryLabelColor]];
-    _order = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [_order addItemsWithTitles:@[localized(@"Oldest First"), localized(@"Newest First")]];
-    [_order setControlSize:NSControlSizeSmall];
-    [_order setFont:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]]];
-    [_order setBordered:NO];
-    [_order selectItemAtIndex:settingBool(kSettingPrinterNewestFirst) ? 1 : 0];
-    [_order setTarget:self];
-    [_order setAction:@selector(orderChanged:)];
-    NSStackView *orderRow = [NSStackView stackViewWithViews:@[pagesLabel, _order]];
-    [orderRow setDistribution:NSStackViewDistributionEqualCentering];
-    [orderRow setEdgeInsets:NSEdgeInsetsMake(0, 14, 0, 8)];
-    [orderRow setTranslatesAutoresizingMaskIntoConstraints:NO];
-    // A line under it, over the pages as they scroll.
-    NSBox *pagesLine = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 100, 1)];
-    [pagesLine setBoxType:NSBoxSeparator];
-    [pagesLine setTranslatesAutoresizingMaskIntoConstraints:NO];
-
     _stack = [[PageStackView alloc] initWithFrame:NSZeroRect];
     [_stack setSelectionChanged:^{
         [weakSelf updateButtons];
@@ -1190,46 +1339,81 @@ static NSButton *button(NSString *title, id target, SEL action)
     [scroll setDocumentView:_stack];
     [scroll setHasVerticalScroller:YES];
     [scroll setDrawsBackground:NO];
-    [scroll setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [scroll setPostsFrameChangedNotifications:YES];
 
-    // The pages are a column on the right, with the buttons under them, so
-    // the printer has the window's height.
+    // The sidebar's own glass is clear only while the window is the active
+    // one, so there is another over it.
+    _glass = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+    [_glass setMaterial:NSVisualEffectMaterialSidebar];
+    [_glass setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+    [self updateGlass];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserver:self selector:@selector(updateGlass) name:NSApplicationDidBecomeActiveNotification object:nil];
+    [center addObserver:self selector:@selector(updateGlass) name:NSApplicationDidResignActiveNotification object:nil];
+    [center addObserver:_stack selector:@selector(layOut) name:NSViewFrameDidChangeNotification object:scroll];
+
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kSidebarWidth, 620)];
+    fill(view, @[_glass, scroll]);
+    return view;
+}
+
+// Eject Sheet and Remove, at the bottom of the sidebar, over the pages.
+- (void)addButtonsTo:(NSSplitViewItem *)sidebar
+{
     NSButton *eject = button(@"Eject Sheet", self, @selector(ejectSheet:));
-    _export = button(@"Export…", self, @selector(exportPages:));
     _remove = button(@"Remove", self, @selector(removePage:));
-    NSStackView *pageButtons = [NSStackView stackViewWithViews:@[_remove, _export]];
-    [pageButtons setDistribution:NSStackViewDistributionFillEqually];
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[eject, pageButtons]];
-    [buttons setOrientation:NSUserInterfaceLayoutOrientationVertical];
-    // Eject Sheet as wide as the two buttons under it.
-    [[[eject widthAnchor] constraintEqualToAnchor:[pageButtons widthAnchor]] setActive:YES];
-    [[[pageButtons widthAnchor] constraintEqualToAnchor:[buttons widthAnchor] constant:-24] setActive:YES];
-    [buttons setEdgeInsets:NSEdgeInsetsMake(8, 12, 12, 12)];
+    [_remove setImage:symbol(@"trash", @"Remove")];
+    [_remove setImagePosition:NSImageOnly];
+    [_remove setToolTip:localized(@"Remove")];
+    [_remove setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [eject setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[eject, _remove]];
+    [buttons setEdgeInsets:NSEdgeInsetsMake(10, 12, 12, 12)];
+
+    if (@available(macOS 26, *)) {
+        NSSplitViewItemAccessoryViewController *accessory = [[NSSplitViewItemAccessoryViewController alloc] init];
+        [accessory setAutomaticallyAppliesContentInsets:NO];
+        [accessory setView:buttons];
+        [sidebar addBottomAlignedAccessoryViewController:accessory];
+        return;
+    }
+
+    // Before macOS 26, on a material that blurs the pages under it.
+    NSView *view = [[sidebar viewController] view];
+    NSVisualEffectView *bar = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+    [bar setMaterial:NSVisualEffectMaterialHeaderView];
+    [bar setBlendingMode:NSVisualEffectBlendingModeWithinWindow];
+    [bar setTranslatesAutoresizingMaskIntoConstraints:NO];
     [buttons setTranslatesAutoresizingMaskIntoConstraints:NO];
+    [bar addSubview:buttons];
+    [view addSubview:bar];
+    [NSLayoutConstraint activateConstraints:@[
+        [[bar leadingAnchor] constraintEqualToAnchor:[view leadingAnchor]],
+        [[bar trailingAnchor] constraintEqualToAnchor:[view trailingAnchor]],
+        [[bar bottomAnchor] constraintEqualToAnchor:[view bottomAnchor]],
+        [[buttons topAnchor] constraintEqualToAnchor:[bar topAnchor]],
+        [[buttons bottomAnchor] constraintEqualToAnchor:[bar bottomAnchor]],
+        [[buttons leadingAnchor] constraintEqualToAnchor:[bar leadingAnchor]],
+        [[buttons trailingAnchor] constraintEqualToAnchor:[bar trailingAnchor]],
+    ]];
+    [[_stack enclosingScrollView] setAdditionalSafeAreaInsets:NSEdgeInsetsMake(0, 0, [buttons fittingSize].height, 0)];
+}
 
-    // Taller than wide, so that it is a vertical separator: a horizontal
-    // one would hold the window to its own height.
-    NSBox *separator = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, 1, 100)];
-    [separator setBoxType:NSBoxSeparator];
-    [separator setTranslatesAutoresizingMaskIntoConstraints:NO];
+// The printer, or a page in its place. The printer is in a scroll view that
+// does not scroll, so that the system draws the toolbar's edge over the
+// sheet as it does over a page.
+- (NSView *)buildContent
+{
+    _paper = [[PaperView alloc] initWithMachine:_machine];
+    [_paper setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    _printer = [[NSScrollView alloc] initWithFrame:[_paper frame]];
+    [_printer setContentView:[[FixedClipView alloc] initWithFrame:[_paper frame]]];
+    [_printer setDocumentView:_paper];
+    [_printer setDrawsBackground:NO];
+    [_printer setVerticalScrollElasticity:NSScrollElasticityNone];
+    [_printer setHorizontalScrollElasticity:NSScrollElasticityNone];
 
-    const CGFloat sidebar = kSidebarWidth;
-    // A panel that becomes key only for what needs the keyboard (the save
-    // panel), so that the emulator window keeps it and typing goes on.
-    _window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 560 + sidebar, 620)
-                                         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
-                                                   NSWindowStyleMaskMiniaturizable
-                                           backing:NSBackingStoreBuffered
-                                             defer:YES];
-    [_window setBecomesKeyOnlyIfNeeded:YES];
-    [_window setFloatingPanel:NO];
-    [_window setHidesOnDeactivate:NO];
-    [_window setTitle:localized(@"Printer")];
-    [_window setReleasedWhenClosed:NO];
-    [_window setDelegate:self];
-    [_window setContentMinSize:NSMakeSize(300 + sidebar, 400)];
-
-    // A page shown takes the printer's place.
+    __weak PrinterWindow *weakSelf = self;
     _viewer = [[PageViewer alloc] initWithPages:^NSArray<PrintedPage *> * {
         PrinterWindow *strongSelf = weakSelf;
         return strongSelf ? [strongSelf->_pages copy] : @[];
@@ -1237,58 +1421,51 @@ static NSButton *button(NSString *title, id target, SEL action)
     [_viewer setTurned:^(PrintedPage *page) {
         [weakSelf selectAndShow:page];
     }];
-    NSView *pageView = [_viewer view];
-    [pageView setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [pageView setHidden:YES];
+    [[_viewer view] setHidden:YES];
 
-    NSView *content = [_window contentView];
-    [content addSubview:_paper];
-    [content addSubview:pageView];
-    [content addSubview:separator];
-    [content addSubview:_tile];
-    [content addSubview:orderRow];
-    [content addSubview:pagesLine];
-    [content addSubview:scroll];
-    [content addSubview:buttons];
-    [NSLayoutConstraint activateConstraints:@[
-        [[_paper topAnchor] constraintEqualToAnchor:[content topAnchor]],
-        [[_paper bottomAnchor] constraintEqualToAnchor:[content bottomAnchor]],
-        [[_paper leadingAnchor] constraintEqualToAnchor:[content leadingAnchor]],
-        [[pageView topAnchor] constraintEqualToAnchor:[content topAnchor]],
-        [[pageView bottomAnchor] constraintEqualToAnchor:[content bottomAnchor]],
-        [[pageView leadingAnchor] constraintEqualToAnchor:[content leadingAnchor]],
-        [[pageView trailingAnchor] constraintEqualToAnchor:[_paper trailingAnchor]],
-        [[separator leadingAnchor] constraintEqualToAnchor:[_paper trailingAnchor]],
-        [[separator topAnchor] constraintEqualToAnchor:[content topAnchor]],
-        [[separator bottomAnchor] constraintEqualToAnchor:[content bottomAnchor]],
-        [[separator widthAnchor] constraintEqualToConstant:1],
-        [[_tile leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
-        [[_tile trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
-        [[_tile topAnchor] constraintEqualToAnchor:[content topAnchor]],
-        [[_tile heightAnchor] constraintEqualToConstant:[PrinterTileView height]],
-        [[orderRow leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
-        [[orderRow trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
-        [[orderRow topAnchor] constraintEqualToAnchor:[_tile bottomAnchor] constant:8],
-        [[scroll leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor]],
-        [[scroll trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
-        [[pagesLine leadingAnchor] constraintEqualToAnchor:[separator trailingAnchor] constant:12],
-        [[pagesLine trailingAnchor] constraintEqualToAnchor:[content trailingAnchor] constant:-12],
-        [[pagesLine topAnchor] constraintEqualToAnchor:[orderRow bottomAnchor] constant:4],
-        [[scroll topAnchor] constraintEqualToAnchor:[pagesLine bottomAnchor]],
-        [[scroll widthAnchor] constraintEqualToConstant:sidebar],
-        [[buttons topAnchor] constraintEqualToAnchor:[scroll bottomAnchor]],
-        [[buttons leadingAnchor] constraintEqualToAnchor:[scroll leadingAnchor]],
-        [[buttons trailingAnchor] constraintEqualToAnchor:[content trailingAnchor]],
-        [[buttons bottomAnchor] constraintEqualToAnchor:[content bottomAnchor]],
-    ]];
-    [content layoutSubtreeIfNeeded];
-    [self showPages];
-    [self updateButtons];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 560, 620)];
+    fill(view, @[_printer, [_viewer view]]);
+    return view;
 }
 
-- (void)windowDidResize:(NSNotification *)notification
+// ---- The toolbar: the controls of the page shown, and over the sidebar the
+// pages' order and Export.
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
 {
-    [self showPages];
+    NSMutableArray *identifiers = [NSMutableArray array];
+
+    for (NSToolbarItem *item in [_viewer items]) {
+        [identifiers addObject:[item itemIdentifier]];
+    }
+
+    [identifiers addObjectsFromArray:@[
+        NSToolbarInspectorTrackingSeparatorItemIdentifier, [_order itemIdentifier], NSToolbarFlexibleSpaceItemIdentifier, [_export itemIdentifier]
+    ]];
+    return identifiers;
+}
+
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
+{
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)flag
+{
+    for (NSToolbarItem *item in [[_viewer items] arrayByAddingObjectsFromArray:@[_order, _export]]) {
+        if ([[item itemIdentifier] isEqualToString:identifier]) {
+            return item;
+        }
+    }
+
+    return nil;
+}
+
+// The glass is clear while the app is active, not only while the window is:
+// the emulator window is the active one while the printer prints.
+- (void)updateGlass
+{
+    [_glass setState:[NSApp isActive] ? NSVisualEffectStateActive : NSVisualEffectStateInactive];
 }
 
 // In the order printed, or the newest first.
@@ -1296,35 +1473,52 @@ static NSButton *button(NSString *title, id target, SEL action)
 {
     [_stack setPages:settingBool(kSettingPrinterNewestFirst) ? [[_pages reverseObjectEnumerator] allObjects] : _pages];
     [_viewer pagesChanged];
+    [self updateTitle];
 }
 
-// The other order: the column keeps the page shown in view, or goes back to
+// The other order: the list keeps the page shown in view, or goes back to
 // its top.
-- (void)orderChanged:(NSPopUpButton *)sender
+- (void)orderChanged:(NSMenuItem *)sender
 {
-    setSetting(kSettingPrinterNewestFirst, @([sender indexOfSelectedItem] == 1));
+    setSetting(kSettingPrinterNewestFirst, @([sender tag] == 1));
     [self showPages];
 
     if (_shown) {
         [_stack scrollToPage:_shown];
     } else {
-        [_stack scrollPoint:NSZeroPoint];
+        scrollToTop([_stack enclosingScrollView]);
     }
 }
 
-// Shows a page in the printer's place, or with nil the printer. Showing the
-// printer gives the keyboard back to the emulator window, if a click on the
-// page had taken it.
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+    if ([item action] == @selector(orderChanged:)) {
+        [item setState:([item tag] == 1) == settingBool(kSettingPrinterNewestFirst) ? NSControlStateValueOn : NSControlStateValueOff];
+    }
+
+    return YES;
+}
+
+// Which page is shown, under the window's title.
+- (void)updateTitle
+{
+    [_window setSubtitle:_shown ? [NSString stringWithFormat:localized(@"Page %ld of %ld"), (long)[_shown number], (long)[_pages count]] : @""];
+}
+
+// Shows a page in the printer's place, or with nil the printer. A page
+// shown has the keyboard, and the window is drawn as the active one; showing
+// the printer gives it back to the emulator window.
 - (void)show:(PrintedPage *)page
 {
     _shown = page;
     [_stack setShown:page];
-    [_tile setSelected:page == nil];
-    [_paper setHidden:page != nil];
+    [_printer setHidden:page != nil];
     [[_viewer view] setHidden:page == nil];
+    [_viewer showPage:page];
+    [self updateTitle];
 
     if (page) {
-        [_viewer showPage:page];
+        [_viewer takeKeyboard];
     } else {
         [_paper setNeedsDisplay:YES];
 
@@ -1356,7 +1550,8 @@ static NSButton *button(NSString *title, id target, SEL action)
     BOOL selected = [[_stack selection] count] > 0;
     [_export setEnabled:[_pages count] > 0];
     [_remove setEnabled:selected];
-    [_export setTitle:localized(selected ? @"Export…" : @"Export All…")];
+    [_export setLabel:localized(selected ? @"Export…" : @"Export All…")];
+    [_export setToolTip:[_export label]];
 }
 
 - (NSMenu *)pageMenu

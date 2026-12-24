@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The app's own icons, where GtkApplication looks for them: in "icons"
+     under its resource path (main.rs). -->
+<gresources>
+  <gresource prefix="/juku/icons/scalable/actions">
+    <file alias="juku-fit-width-symbolic.svg">icons/juku-fit-width-symbolic.svg</file>
+  </gresource>
+</gresources>

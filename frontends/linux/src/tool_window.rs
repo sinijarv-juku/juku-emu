@@ -29,15 +29,14 @@ pub fn save_size(window: &impl IsA<gtk::Window>, section: &str) {
 }
 
 /// A window titled with the string `title`, as large as it was, or with
-/// contents of `size`.
+/// contents of `size` under `header`, which may be hidden.
 /// None of its controls may take the keyboard focus.
-pub fn new(app: &Rc<App>, title: &str, section: &'static str, size: (i32, i32)) -> gtk::Window {
-    let header = gtk::HeaderBar::new();
+pub fn new(app: &Rc<App>, title: &str, section: &'static str, size: (i32, i32), header: &impl IsA<gtk::Widget>) -> gtk::Window {
     let (width, height) = saved_size(section).unwrap_or_else(|| (size.0, size.1 + header.preferred_size().1.height()));
     let window = gtk::Window::builder()
         .application(&app.application)
         .title(localized(title))
-        .titlebar(&header)
+        .titlebar(header)
         .transient_for(&app.window)
         .hide_on_close(true)
         .default_width(width)
@@ -48,7 +47,7 @@ pub fn new(app: &Rc<App>, title: &str, section: &'static str, size: (i32, i32)) 
     window
 }
 
-/// The window's own styles.
+/// The app's own styles.
 pub fn load_styles() {
     let styles = gtk::CssProvider::new();
     styles.load_from_string(include_str!("tool_window.css"));

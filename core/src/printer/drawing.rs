@@ -14,12 +14,10 @@
 use super::{PIN_PITCH, X_PER_INCH, Y_PER_INCH};
 use crate::keyboard::drawing::{Picture, Rect};
 
-/// The case, an A4 sheet's width and a margin either side, and the platen
-/// knob beside it on the right.
+/// The case, as wide as the picture: an A4 sheet's width and a margin
+/// either side.
 const MARGIN: f32 = 16.0;
-const CASE_WIDTH: f32 = 210.0 + 2.0 * MARGIN;
-const KNOB_WIDTH: f32 = 11.0;
-pub const WIDTH: f32 = CASE_WIDTH + KNOB_WIDTH;
+pub const WIDTH: f32 = 210.0 + 2.0 * MARGIN;
 
 /// The front of the case, below its top edge.
 const FRONT_HEIGHT: f32 = 34.0;
@@ -30,7 +28,7 @@ const HEAD_WIDTH: f32 = 30.0;
 /// printed shows.
 const LINE_GAP: f32 = 1.2;
 /// The middle of the sheet across the case.
-const PAPER_CENTER: f32 = CASE_WIDTH / 2.0;
+const PAPER_CENTER: f32 = WIDTH / 2.0;
 /// The platen, behind the paper, seen above the front in a well of the
 /// case, whose walls beside it are SIDE_WALL wide and whose back rises
 /// BACK_RISE above it.
@@ -42,9 +40,13 @@ const BACK_RISE: f32 = 6.0;
 const GUIDE_HEIGHT: f32 = 20.0;
 const GUIDE_INSET: f32 = 15.0;
 
+/// The wall behind the printer in light mode: darker than the paper, and
+/// cooler than the case, so that both stand out from it.
+pub const WALL_LIGHT: u32 = 0xD3D6DAFF;
+const WALL_DARK: u32 = 0x323337FF;
+
 // The colors, after the FX-800's. They are the printer's, so they stay the
 // same in light and dark mode.
-const WALL: u32 = 0x323337FF;
 const CASE_TOP: u32 = 0xF4EFE2FF;
 const CASE: u32 = 0xE5DECAFF;
 const CASE_LOW: u32 = 0xCFC6ACFF;
@@ -76,20 +78,14 @@ const HIGHLIGHT: u32 = 0xFFFFFFB0;
 const FIN_DEEP: u32 = 0x2F3236FF;
 const FIN: u32 = 0x5A5E63FF;
 const FIN_EDGE: u32 = 0xE6E8EAFF;
-// The knob is the case's plastic: its lit top, its face, and its back's
-// shaded lower edge for the knob's ends; the ribs are the seam's line.
-const KNOB_LIGHT: u32 = CASE_TOP;
-const KNOB: u32 = CASE;
-const KNOB_DARK: u32 = CASE_BACK_LOW;
-const KNOB_RIB: u32 = 0xA99F83B0;
-const COLLAR: u32 = 0x2A2522FF;
 const SHADOW: u32 = 0x00000048;
 const CLEAR: u32 = 0x00000000;
 
 /// What the picture shows: the view's height in drawing units, the sheet's
 /// size, and where the head is on it (`Fx800::head`), in the sheet's
 /// units, 1/1440" across and 1/432" down. The front-end may ease the head
-/// towards where the printer has it, so these are fractional.
+/// towards where the printer has it, so these are fractional. `light` is
+/// whether the window is in light mode, which only the wall follows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Scene {
@@ -98,6 +94,7 @@ pub struct Scene {
     pub sheet_height: f32,
     pub head_x: f32,
     pub head_y: f32,
+    pub light: bool,
 }
 
 /// The picture's layers.
@@ -151,19 +148,19 @@ fn back_top(s: &Scene) -> f32 {
     front_top(s) - PLATEN_HEIGHT - BACK_RISE
 }
 
-/// The wall, a plain dark gray, the paper separator, and
-/// the case behind the front: its back, with the platen in a well.
+/// The wall, a plain gray, the paper separator, and the case behind the
+/// front: its back, with the platen in a well.
 fn behind(p: &mut Picture, s: &Scene) {
     let top = front_top(s);
     rect(p, -1.0, -1.0, WIDTH + 2.0, s.height + 2.0);
-    p.fill(WALL);
+    p.fill(if s.light { WALL_LIGHT } else { WALL_DARK });
 
     // The paper separator, a short ribbed panel standing up out of the
     // case's back, behind the sheet, lit from above and in shadow at its
     // foot.
     let platen_top = top - PLATEN_HEIGHT;
     let back = back_top(s);
-    let guide = Rect { x: GUIDE_INSET, y: back - GUIDE_HEIGHT, w: CASE_WIDTH - 2.0 * GUIDE_INSET, h: GUIDE_HEIGHT + 2.0 };
+    let guide = Rect { x: GUIDE_INSET, y: back - GUIDE_HEIGHT, w: WIDTH - 2.0 * GUIDE_INSET, h: GUIDE_HEIGHT + 2.0 };
     p.rounded_rect(guide, 3.0);
     p.linear((0.0, guide.y), (0.0, back), &[(0.0, GUIDE_TOP), (0.1, GUIDE), (1.0, GUIDE_LOW)]);
     let mut x = guide.x + 5.0;
@@ -184,7 +181,7 @@ fn behind(p: &mut Picture, s: &Scene) {
     // in it. It is one piece with the front: its rounded lower corners are
     // under the front, below the front's rounded top corners, so that the
     // case's sides run straight down past the front's top edge.
-    let case = Rect { x: 0.0, y: back, w: CASE_WIDTH, h: top - back + 8.0 };
+    let case = Rect { x: 0.0, y: back, w: WIDTH, h: top - back + 8.0 };
     p.rounded_rect(case, 4.0);
     p.linear((0.0, back), (0.0, top), &[(0.0, CASE_TOP), (0.12, CASE_BACK), (1.0, CASE_BACK_LOW)]);
     p.rounded_rect(case, 4.0);
@@ -193,7 +190,7 @@ fn behind(p: &mut Picture, s: &Scene) {
     // The well the platen turns in, between the case's walls, and the
     // platen, a black roller: a sheen where the light falls on it, and the
     // shadow of the case's back across its top.
-    let well = Rect { x: SIDE_WALL, y: platen_top - 1.0, w: CASE_WIDTH - 2.0 * SIDE_WALL, h: PLATEN_HEIGHT + 2.0 };
+    let well = Rect { x: SIDE_WALL, y: platen_top - 1.0, w: WIDTH - 2.0 * SIDE_WALL, h: PLATEN_HEIGHT + 2.0 };
     p.rounded_rect(well, 1.5);
     p.fill(WELL);
     rect(p, well.x + 1.0, platen_top, well.w - 2.0, PLATEN_HEIGHT + 1.0);
@@ -212,13 +209,13 @@ fn across(p: &mut Picture, r: Rect, edge: u32, middle: u32, ramp: f32) {
     p.linear((r.x, 0.0), (r.x + r.w, 0.0), &[(0.0, edge), (ramp, middle), (1.0 - ramp, middle), (1.0, edge)]);
 }
 
-/// The shadows on the sheet, the head, the knob and the case's front.
+/// The shadows on the sheet, the head and the case's front.
 fn front(p: &mut Picture, s: &Scene) {
     let top = front_top(s);
     let sheet = paper(s);
 
     // Where the sheet and the platen go into the printer, in its shadow.
-    let shade = Rect { x: SIDE_WALL, y: top - 6.0, w: CASE_WIDTH - 2.0 * SIDE_WALL, h: 6.0 };
+    let shade = Rect { x: SIDE_WALL, y: top - 6.0, w: WIDTH - 2.0 * SIDE_WALL, h: 6.0 };
     rect(p, shade.x, shade.y, shade.w, shade.h);
     p.linear((0.0, shade.y), (0.0, top), &[(0.0, CLEAR), (1.0, SHADOW)]);
 
@@ -250,43 +247,21 @@ fn front(p: &mut Picture, s: &Scene) {
         across(p, fin, FIN, FIN_EDGE, 0.2);
     }
 
-    // The knob on the platen's axle, which comes out of the case's right
-    // wall through a dark collar: a ribbed roller seen from the side, its
-    // axis across, so lit along the top and dark at the far end.
-    let axle = top - PLATEN_HEIGHT / 2.0;
-    p.rounded_rect(Rect { x: CASE_WIDTH - 1.0, y: axle - 7.0, w: 3.0, h: 14.0 }, 1.0);
-    p.fill(COLLAR);
-    let knob = Rect { x: CASE_WIDTH + 1.5, y: axle - 13.0, w: KNOB_WIDTH - 1.5, h: 26.0 };
-    p.rounded_rect(knob, 2.0);
-    p.linear(
-        (0.0, knob.y),
-        (0.0, knob.y + knob.h),
-        &[(0.0, KNOB_DARK), (0.25, KNOB_LIGHT), (0.55, KNOB), (1.0, KNOB_DARK)],
-    );
-    let mut y = knob.y + 2.0;
-    while y < knob.y + knob.h - 1.5 {
-        rect(p, knob.x + 1.0, y, knob.w - 2.0, 0.5);
-        y += 1.6;
-    }
-    p.fill(KNOB_RIB);
-    p.rounded_rect(knob, 2.0);
-    p.linear((knob.x, 0.0), (knob.x + knob.w, 0.0), &[(0.0, CLEAR), (0.5, CLEAR), (1.0, SHADOW)]);
-
     // The front: lit from above and in front, lighter in the middle, a
     // rounded top edge catching the light, and the seam above the base
     // with its lower lip lit.
-    let case = Rect { x: 0.0, y: top, w: CASE_WIDTH, h: FRONT_HEIGHT + 4.0 };
+    let case = Rect { x: 0.0, y: top, w: WIDTH, h: FRONT_HEIGHT + 4.0 };
     p.rounded_rect(case, 4.0);
     p.linear((0.0, top), (0.0, s.height), &[(0.0, CASE_TOP), (0.08, CASE), (1.0, CASE_LOW)]);
     p.rounded_rect(case, 4.0);
     across(p, case, CASE_SIDE, CASE_MIDDLE, 0.5);
-    rect(p, 3.0, top + 0.3, CASE_WIDTH - 6.0, 3.0);
+    rect(p, 3.0, top + 0.3, WIDTH - 6.0, 3.0);
     p.linear((0.0, top + 0.3), (0.0, top + 3.3), &[(0.0, BEVEL), (1.0, BEVEL_CLEAR)]);
     let seam = s.height - 8.0;
-    rect(p, 2.0, seam, CASE_WIDTH - 4.0, 0.6);
-    across(p, Rect { x: 2.0, y: seam, w: CASE_WIDTH - 4.0, h: 0.6 }, CASE_LINE_FADE, CASE_LINE, 0.1);
-    rect(p, 2.0, seam + 0.6, CASE_WIDTH - 4.0, 0.4);
-    across(p, Rect { x: 2.0, y: seam, w: CASE_WIDTH - 4.0, h: 0.4 }, CLEAR, LIP, 0.1);
+    rect(p, 2.0, seam, WIDTH - 4.0, 0.6);
+    across(p, Rect { x: 2.0, y: seam, w: WIDTH - 4.0, h: 0.6 }, CASE_LINE_FADE, CASE_LINE, 0.1);
+    rect(p, 2.0, seam + 0.6, WIDTH - 4.0, 0.4);
+    across(p, Rect { x: 2.0, y: seam, w: WIDTH - 4.0, h: 0.4 }, CLEAR, LIP, 0.1);
 }
 
 #[cfg(test)]
@@ -295,7 +270,7 @@ mod tests {
     use crate::keyboard::drawing::{Op, ops};
 
     fn scene() -> Scene {
-        Scene { height: 200.0, sheet_width: 11906.0, sheet_height: 5051.0, head_x: 1000.0, head_y: 145.0 }
+        Scene { height: 200.0, sheet_width: 11906.0, sheet_height: 5051.0, head_x: 1000.0, head_y: 145.0, light: false }
     }
 
     #[test]
@@ -317,5 +292,18 @@ mod tests {
             assert!(read.len() > 5);
             assert!(read.iter().any(|o| matches!(o, Op::Fill(_) | Op::Linear { .. })));
         }
+    }
+
+    #[test]
+    fn only_the_wall_follows_light_mode() {
+        let fills = |light, layer| {
+            let mut out = vec![0; 65536];
+            let n = picture(&Scene { light, ..scene() }, layer, &mut out);
+            ops(&out[..n]).filter_map(|o| if let Op::Fill(c) = o { Some(c) } else { None }).collect::<Vec<u32>>()
+        };
+        let (dark, light) = (fills(false, BEHIND), fills(true, BEHIND));
+        assert_eq!((dark[0], light[0]), (WALL_DARK, WALL_LIGHT));
+        assert_eq!(dark[1..], light[1..]);
+        assert_eq!(fills(false, FRONT), fills(true, FRONT));
     }
 }

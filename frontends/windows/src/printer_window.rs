@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use juku::Machine;
 use juku::keyboard::drawing::draw_into;
-use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WIDTH};
+use juku::printer::drawing::{self, BEHIND, FRONT, Scene, WALL_LIGHT, WIDTH};
 use juku::printer::render;
 use juku_frontend::drives::Alert;
 use juku_frontend::printed_pages::{self, CANNOT_EXPORT, Page, export_name, write_pdf, write_png};
@@ -81,7 +81,8 @@ const TOOLBAR: f32 = 44.0;
 const TOOL_HEIGHT: f32 = 28.0;
 const TOOL_GAP: f32 = 6.0;
 const PAGE_MARGIN: f32 = 16.0;
-const PAGE_BACKGROUND: u32 = 0x4D4D4DFF;
+/// The gray in dark mode; in light mode it is the printer's wall.
+const PAGE_BACKGROUND_DARK: u32 = 0x4D4D4DFF;
 /// A page shown is zoomed from a quarter of its real size to six times it.
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 6.0;
@@ -215,10 +216,10 @@ struct PrinterWindow {
     /// The printer's picture, drawn into again at each draw.
     picture: Vec<u8>,
     /// The picture's back layer as a bitmap of the target, and the size in
-    /// pixels it was drawn for: it changes only with the view's size, and
-    /// replaying it, the paper separator's ribs with their gradients, takes
-    /// longer than the rest of a draw.
-    behind: Option<((u32, u32), ID2D1Bitmap)>,
+    /// pixels it was drawn for and whether in light mode: it changes only
+    /// with these, and replaying it, the paper separator's ribs with their
+    /// gradients, takes longer than the rest of a draw.
+    behind: Option<((u32, u32), bool, ID2D1Bitmap)>,
     /// The pages selected, by their ids, and the one last clicked,
     /// where a Shift-click's range starts.
     selected: Vec<usize>,
@@ -1072,6 +1073,7 @@ impl PrinterWindow {
             sheet_height: self.state.height as f32,
             head_x: self.shown.0 as f32,
             head_y: self.shown.1 as f32,
+            light: !theme::dark(),
         };
         let transform = Matrix3x2::scale(scale, scale);
 
@@ -1105,10 +1107,10 @@ impl PrinterWindow {
 
     /// The picture's back layer for a view `size` pixels large, drawn into
     /// a bitmap of the target the first time, and again only when the size
-    /// changes.
+    /// or the mode, light or dark, changes.
     fn behind_layer(&mut self, target: &ID2D1RenderTarget, scene: &Scene, transform: &Matrix3x2, size: (u32, u32)) -> windows::core::Result<ID2D1Bitmap> {
-        if let Some((drawn_for, bitmap)) = &self.behind
-            && *drawn_for == size
+        if let Some((drawn_for, light, bitmap)) = &self.behind
+            && (*drawn_for, *light) == (size, scene.light)
         {
             return Ok(bitmap.clone());
         }
@@ -1125,7 +1127,7 @@ impl PrinterWindow {
             layer.EndDraw(None, None)?;
             drawn?;
             let bitmap = layer.GetBitmap()?;
-            self.behind = Some((size, bitmap.clone()));
+            self.behind = Some((size, scene.light, bitmap.clone()));
             Ok(bitmap)
         }
     }
@@ -1369,7 +1371,7 @@ impl PrinterWindow {
         let fit = v.fit;
 
         unsafe {
-            brush.SetColor(&color(PAGE_BACKGROUND));
+            brush.SetColor(&color(if theme::dark() { PAGE_BACKGROUND_DARK } else { WALL_LIGHT }));
             target.FillRectangle(&area, brush);
             target.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 

@@ -18,7 +18,7 @@ use juku_frontend::settings::{self, *};
 use juku_frontend::settings_form::*;
 
 use crate::strings::localized;
-use crate::{App, dialogs};
+use crate::{App, adwaita, dialogs};
 
 /// The space round a pane, and between its rows.
 const MARGIN: i32 = 24;
@@ -57,6 +57,12 @@ pub struct SettingsWindow {
 
 /// Follows the desktop's appearance, or shows the one chosen.
 pub fn init_appearance() {
+    adwaita::init();
+
+    if adwaita::apply_appearance(Appearance::chosen()) {
+        return;
+    }
+
     let Some(gtk_settings) = gtk::Settings::default() else {
         return;
     };
@@ -82,12 +88,18 @@ pub fn init_appearance() {
 /// Shows Light or Dark, or the desktop's choice. GTK's own theme has both, and
 /// GTK 4.20 a setting that chooses; before it, only dark can be asked for. A
 /// theme with files of its own has a dark variant, or is the dark one of two,
-/// as Yaru and Yaru-dark are.
+/// as Yaru and Yaru-dark are. libadwaita, where it is in use, sees to all of
+/// that itself.
 pub fn apply_appearance() {
+    let appearance = Appearance::chosen();
+
+    if adwaita::apply_appearance(appearance) {
+        return;
+    }
+
     let Some(gtk_settings) = gtk::Settings::default() else {
         return;
     };
-    let appearance = Appearance::chosen();
     let scheme = gtk_settings.find_property(COLOR_SCHEME);
     gtk_settings.reset_property(THEME_NAME);
     let theme = gtk_settings.gtk_theme_name().unwrap_or_default();

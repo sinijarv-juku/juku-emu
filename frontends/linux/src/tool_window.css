@@ -1,3 +1,6 @@
+/* libadwaita draws a line under a menu bar, which here is in the header bar. */
+headerbar menubar { box-shadow: none; }
+
 /* The Keyboard window's info strip. */
 .key-name { font-size: 1.1em; font-weight: 600; }
 .key-meta { font-size: 0.9em; }
@@ -18,11 +21,21 @@
     color: @theme_bg_color;
 }
 
-/* The Printer window. */
-.page-view { background: #4d4d4d; }
+/* The Printer window: each side's header bar is of its side's color, as
+   GNOME's apps have it, whatever the theme's header bars look like. */
+.printer-sidebar { background: alpha(currentColor, 0.06); }
+
+.side-header,
+.side-header:backdrop {
+    background: none;
+    border: none;
+    box-shadow: none;
+}
+
+.canvas { color: @theme_text_color; }
 .page-picture { box-shadow: 0 1px 4px alpha(black, 0.4); }
 .caption { font-size: 0.85em; }
 
-.tile { padding: 5px; border-radius: 6px; }
+.tile { padding: 6px; border-radius: 8px; }
 .tile.selected { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }
 .printer-icon { background: alpha(currentColor, 0.1); border-radius: 4px; }

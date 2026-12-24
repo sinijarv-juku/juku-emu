@@ -75,7 +75,7 @@ impl KeyboardWindow {
     pub fn new(app: &Rc<App>) -> Rc<KeyboardWindow> {
         let screen = app.monitor().map_or(MAX_DEFAULT_WIDTH, |m| m.geometry().width());
         let width = (screen / 2).clamp(MIN_WIDTH, MAX_DEFAULT_WIDTH);
-        let window = tool_window::new(app, "Keyboard", SECTION_KEYBOARD_WINDOW, (width, height_for(width) + STRIP));
+        let window = tool_window::new(app, "Keyboard", SECTION_KEYBOARD_WINDOW, (width, height_for(width) + STRIP), &gtk::HeaderBar::new());
         let keyboard = gtk::DrawingArea::builder().hexpand(true).vexpand(true).build();
         keyboard.set_size_request(MIN_WIDTH, height_for(MIN_WIDTH));
 

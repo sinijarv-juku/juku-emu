@@ -174,23 +174,30 @@ typefaces are the emulator's own, not copies of the FX-800's.
 
 A sheet leaves the printer when a program sends a form feed, or when you
 click Eject Sheet. The pages printed are listed on the right side of the
-window. The Pages menu above the list sets their order: oldest or newest
-first.
+window. The menu above the list (an icon on the Mac and Linux) sets their
+order: oldest or newest first.
 
 - Click a page to view it in place of the printer. Click the printer at
   the top of the list to go back to it.
-- Use the bar above a page to go to the previous or next page, zoom in
+- Use the buttons above a page to go to the previous or next page, zoom in
   and out, and fit the page or its width to the window. On the Mac, the
   left and right arrow keys also turn the pages.
 - Command-click (Ctrl-click on Windows and Linux) or Shift-click selects several
   pages.
 - Export… saves the selected pages as one PDF file or as PNG pictures at
-  300 dpi. On Linux its menu has the two formats. With no page selected, the button is Export All… and saves
-  every page.
+  300 dpi. On Linux its menu has the two formats. With no page selected,
+  the button is Export All… and saves every page.
 - Remove deletes the selected pages from the list.
 
+On the Mac, Export… is the share button above the list. On Linux it is
+the arrow button under the list. On both, Remove is the trash button under
+the list, and you can drag the list's left edge to make the pages in it
+larger.
+
 The pages are kept until Juku quits. The Printer window does not take
-the keyboard from the Juku window, so you can type while it prints.
+the keyboard from the Juku window, so you can type while it prints. On
+the Mac, a page you view does take it: press Esc or click the printer in
+the list to go back to the printer and type again.
 
 ## The display
 

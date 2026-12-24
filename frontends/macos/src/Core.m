@@ -273,6 +273,7 @@ typedef struct {
     float height;               // the view's height in drawing units
     float sheet_width, sheet_height;
     float head_x, head_y;       // in the sheet's units, eased by the window
+    bool  light;                // the window is in light mode
 } JukuPrinterScene;
 
 enum { JukuPrinterBehind = 0, JukuPrinterFront = 1 };

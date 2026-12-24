@@ -6,7 +6,7 @@ use gtk::{cairo, pango};
 use juku::keyboard::drawing::{Label, Op, ops};
 
 /// 0xRRGGBBAA as Cairo takes it.
-fn channels(rgba: u32) -> (f64, f64, f64, f64) {
+pub fn channels(rgba: u32) -> (f64, f64, f64, f64) {
     let channel = |shift: u32| ((rgba >> shift) & 0xFF) as f64 / 255.0;
     (channel(24), channel(16), channel(8), channel(0))
 }

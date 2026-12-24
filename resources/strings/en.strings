@@ -212,6 +212,7 @@
 "Pages" = "Pages";
 "Oldest First" = "Oldest First";
 "Newest First" = "Newest First";
+"Sort Order" = "Sort Order";
 
 /* Not on the Mac */
 "Exit" = "Exit";

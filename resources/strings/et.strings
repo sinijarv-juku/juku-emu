@@ -212,6 +212,7 @@
 "Pages" = "Lehed";
 "Oldest First" = "Vanimad eespool";
 "Newest First" = "Uusimad eespool";
+"Sort Order" = "Järjestus";
 
 /* Not on the Mac */
 "Exit" = "Välju";

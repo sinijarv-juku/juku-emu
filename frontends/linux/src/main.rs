@@ -9,6 +9,7 @@ macro_rules! log {
     };
 }
 
+mod adwaita;
 mod audio;
 mod canvas;
 mod dialogs;
@@ -899,7 +900,12 @@ fn main() -> glib::ExitCode {
     }
 
     strings::init(settings::string_setting(settings::LANGUAGE).as_deref());
-    let application = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    // The app's own icons, which GTK looks for under its resource path.
+    if let Err(e) = gio::resources_register_include!("icons.gresource") {
+        log!("the app's icons: {e}");
+    }
+
+    let application = gtk::Application::builder().application_id(APP_ID).resource_base_path("/juku/").flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
     application.connect_startup(|_| {
         settings_window::init_appearance();
         tool_window::load_styles();

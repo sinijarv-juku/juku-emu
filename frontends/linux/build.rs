@@ -2,14 +2,20 @@
 //! shaders (`frontends/windows/src/Shaders.hlsl`, over the passes in
 //! `frontends/shared`) to SPIR-V with glslang and turns that into GLSL 4.30
 //! with SPIRV-Cross, in `$OUT_DIR/<entry point>.glsl`. Ubuntu has the two
-//! tools in the packages glslang-tools and spirv-cross. It also shows the
-//! version and the copyright to the crate, as JUKU_VERSION and JUKU_COPYRIGHT.
+//! tools in the packages glslang-tools and spirv-cross. It packs the app's icons
+//! with glib-compile-resources, which GTK's development package brings, and
+//! shows the version and the copyright to the crate, as JUKU_VERSION and
+//! JUKU_COPYRIGHT.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
 const SHADERS: &str = "../windows/src/Shaders.hlsl";
+
+/// The list of the app's icons, and their folder.
+const ICONS: &str = "src/icons.gresource.xml";
+const ICONS_FOLDER: &str = "src/icons";
 
 /// The entry points, and whether each draws to the window.
 const ENTRY_POINTS: [(&str, bool); 8] = [
@@ -40,7 +46,7 @@ void main()
 
 fn run(command: &mut Command) {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = command.output().unwrap_or_else(|e| panic!("{program}: {e} (packages glslang-tools and spirv-cross)"));
+    let output = command.output().unwrap_or_else(|e| panic!("{program}: {e} (packages glslang-tools, spirv-cross and libgtk-4-dev)"));
 
     if !output.status.success() {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -102,10 +108,14 @@ fn main() {
     println!("cargo:rerun-if-changed={SHADERS}");
     println!("cargo:rerun-if-changed=../shared/CRTPasses.h");
     println!("cargo:rerun-if-changed=../shared/CRTShared.h");
+    println!("cargo:rerun-if-changed={ICONS}");
+    println!("cargo:rerun-if-changed={ICONS_FOLDER}");
     set_version("../../VERSION", "../macos/resources/Info.plist");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     for (entry, window) in ENTRY_POINTS {
         compile(entry, window, &out);
     }
+
+    run(Command::new("glib-compile-resources").args(["--sourcedir", "src", "--target"]).arg(out.join("icons.gresource")).arg(ICONS));
 }
