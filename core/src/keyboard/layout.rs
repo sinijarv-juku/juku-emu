@@ -47,13 +47,25 @@ impl Keycap {
     /// key types, or a named key's name (`esc`). A host's hyphen is the
     /// Juku's minus sign.
     pub fn says(&self, tag: &str) -> bool {
-        let tag = if tag == "-" { "−".to_string() } else { tag.to_lowercase() };
+        let tag = if tag == "-" { "−" } else { tag };
+        let same = |legend: &str| legend.chars().map(lower).eq(tag.chars().map(lower));
 
         match self.legend {
-            Legend::Pair => tag == self.top.to_lowercase() || tag == self.bottom.to_lowercase(),
+            Legend::Pair => same(self.top) || same(self.bottom),
             Legend::Blank => false,
-            _ => tag == self.top.to_lowercase(),
+            _ => same(self.top),
         }
+    }
+}
+
+/// The small letter of a capital, for the alphabets the legends have: Latin-1
+/// and Russian. `char::to_lowercase` would bring std's Unicode tables, 17 KB
+/// in the Mac app.
+fn lower(c: char) -> char {
+    match c {
+        // The small letters are 32 characters after the capitals in both.
+        'A'..='Z' | 'À'..='Ö' | 'Ø'..='Þ' | 'А'..='Я' => char::from_u32(c as u32 + 32).unwrap_or(c),
+        _ => c,
     }
 }
 
@@ -222,9 +234,17 @@ mod tests {
     fn a_keycap_says_its_legends() {
         let says = |top: &str, tag: &str| KEYCAPS.iter().find(|k| k.top == top).unwrap().says(tag);
         assert!(says("ESC", "esc") && says("←", "←") && says("!", "1") && says("Õ", "õ"));
+        assert!(says("V", "ж") && says("V", "Ж") && !says("V", "з"));
         assert!(KEYCAPS.iter().any(|k| k.says("-")));
         assert!(!says("!", "2") && !says("ESC", "") && !says("CAPS", "LOCK"));
         assert!(!KEYCAPS.iter().any(|k| k.legend == Blank && (k.says("") || k.says(" "))));
+    }
+
+    #[test]
+    fn legends_have_only_the_letters_lower_knows() {
+        for c in KEYCAPS.iter().flat_map(|k| k.top.chars().chain(k.bottom.chars())) {
+            assert!(c.to_lowercase().eq([lower(c)]), "{c}");
+        }
     }
 
     #[test]
