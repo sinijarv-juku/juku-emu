@@ -469,6 +469,7 @@ dependencies = [
 name = "juku"
 version = "0.0.0"
 dependencies = [
+ "juku",
  "juku-demos",
 ]
 
@@ -486,6 +487,7 @@ version = "0.0.0"
 dependencies = [
  "juku",
  "juku-asm",
+ "juku-dap",
  "juku-demos",
  "juku-i8080",
  "juku-json",

@@ -32,7 +32,7 @@ pub fn build(mode: Mode, arch: Option<String>, version: &Version) -> Result<()> 
 
     // The core and the debug server, whose crate holds the core, in one
     // static library (spec §12.2).
-    run(cargo(mode, "juku-dap", target, &[]).env("MACOSX_DEPLOYMENT_TARGET", MACOS))?;
+    run(cargo(mode, "juku-dap", target, &[]).args(["--features", "ffi"]).env("MACOSX_DEPLOYMENT_TARGET", MACOS))?;
     let library = cargo_output(mode, target).join("libjuku_dap.a");
 
     let mut app = Tree::new(format!("{APP}/Contents"));

@@ -7,7 +7,8 @@ macOS, Windows and Linux.
 - `core/` is the emulation core: a Rust crate (`juku`) with no dependencies and
   no OS APIs. The macOS app talks to it only through the C ABI in
   `core/src/ffi.rs`, and to the debug server through
-  `debugger/dap/src/ffi.rs`.
+  `debugger/dap/src/ffi.rs`. Both are behind the feature `ffi`, which only
+  the Mac app's build and the tests turn on (spec §3.1).
 - `debugger/` is the guest debugger (spec §12): `dap/` is the crate
   `juku-dap`, a DAP server over TCP with no dependencies but the core and
   juku-sdk's `juku-json` (JSON and the message framing, below). The

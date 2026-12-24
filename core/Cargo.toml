@@ -2,12 +2,17 @@
 name = "juku"
 edition = "2024"
 
-[lib]
-crate-type = ["staticlib", "rlib"]   # staticlib for the app, rlib for tests
+[features]
+# The C ABI, src/ffi.rs, for the Mac app, whose build turns it on through
+# juku-dap's feature. It is off elsewhere: a DLL that links the core would
+# export all of it, and so hold the whole core.
+ffi = []
 
 [dependencies]
 
 [dev-dependencies]
+# This crate with its C ABI, which the tests call.
+juku = { path = ".", features = ["ffi"] }
 # The demos' images, for the raster tests and the benchmark: juku-sdk's,
 # from GitHub (docs/Development.md says how to use a copy of your own).
 juku-demos = { git = "https://github.com/sinijarv-juku/juku-sdk", tag = "v0.6.0" }

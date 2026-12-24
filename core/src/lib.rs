@@ -14,6 +14,7 @@ pub mod debug;
 pub mod deflate;
 pub mod dev;
 pub mod expansion;
+#[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod floppy;
 pub mod keyboard;

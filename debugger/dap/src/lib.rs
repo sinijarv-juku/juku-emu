@@ -9,6 +9,7 @@
 
 pub mod base64;
 mod expr;
+#[cfg(feature = "ffi")]
 pub mod ffi;
 pub use juku_json as json;
 mod info;
@@ -19,5 +20,6 @@ mod text;
 
 pub use server::{Server, State};
 
-// The core's C ABI goes into this crate's static library with it.
+// The core's C ABI goes into this crate's static library with it, with the
+// feature `ffi`.
 pub use juku;
