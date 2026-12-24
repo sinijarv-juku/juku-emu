@@ -54,6 +54,7 @@
 "Show in Finder" = "Näita Finderis";
 "Save Profile" = "Salvesta profiil";
 "Save Profile As…" = "Salvesta profiil kui…";
+"Display Settings…" = "Ekraani seaded…";
 "Show Profiles in Finder" = "Näita profiile Finderis";
 "Save Profile As" = "Salvesta profiil kui";
 "The picture's settings, all but CRT Effects, become a profile of your own." = "Pildi seaded peale kineskoobiefektide saavad sinu enda profiiliks.";
@@ -70,6 +71,8 @@
 "Night" = "Öö";
 "Raster" = "Raster";
 "Whole Monitor" = "Kogu monitor";
+"Zoom Level" = "Suurendus";
+"No Disk" = "ketas puudub";
 "Zoom:" = "Suurendus:";
 "Restore Zoom with Profile" = "Profiil taastab suurenduse";
 "Screen and Badge" = "Ekraan ja silt";

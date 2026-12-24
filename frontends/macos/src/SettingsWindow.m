@@ -4,6 +4,7 @@
 
 #import "Roms.m"
 #import "Profiles.m"
+#import "Renderer.m"
 #import "Settings.m"
 #import "../../shared/CRTShared.h"
 #import "Strings.m"
@@ -17,6 +18,7 @@
 @interface SettingsWindow: NSObject<NSWindowDelegate, NSToolbarDelegate>
 
 - (void)show;
+- (void)showDisplay;    // on the Display pane
 // False grays out Key Click: the ROM in the machine has no click code the
 // patch can change (spec §4.3).
 - (void)setKeyClickAvailable:(BOOL)available;
@@ -234,10 +236,8 @@ static NSView *paneView(NSGridView *grid)
 - (NSView *)displayPane
 {
     _crtEffects = [NSButton checkboxWithTitle:localized(@"CRT Effects") target:self action:@selector(crtEffectsChanged:)];
-    // Zoom: its items in the order of the setting's values (core/src/crt.rs, ZOOM_MARGINS).
     _zoom = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [_zoom addItemsWithTitles:@[localized(@"Tube Only"), localized(@"Screen"), localized(@"Screen and Bezel"),
-                                localized(@"Screen and Badge"), localized(@"Whole Monitor")]];
+    [_zoom addItemsWithTitles:zoomTitles()];
     [_zoom setTarget:self];
     [_zoom setAction:@selector(zoomChanged:)];
     _zoomLabel = formLabel(@"Zoom:");
@@ -501,6 +501,17 @@ static NSView *paneView(NSGridView *grid)
     }
 
     [_window makeKeyAndOrderFront:nil];
+}
+
+- (void)showDisplay
+{
+    if (_window) {
+        [self showPane:kPaneDisplay animate:YES];
+    } else {
+        _pane = kPaneDisplay;
+    }
+
+    [self show];
 }
 
 - (void)defaultsChanged:(NSNotification *)notification

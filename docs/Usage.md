@@ -52,6 +52,10 @@ for each, titled with the name of the disk in it.
 | Write Protect | Stops programs from writing to the disk. |
 | Swap Disks | Exchanges the disks in A: and B:. |
 
+On the Mac, the title bar has a button for each drive, which opens the
+same menu. The drive on it is faint while there is no disk in it, and its
+red light is on while the drive works.
+
 You can also drag a disk image onto the Juku window. It goes in A:, or
 in B: if you hold Option (Mac) or Alt (Windows and Linux) as you drop it.
 
@@ -211,7 +215,8 @@ as they are.
   the window by dragging its edge.
 - **Zoom:** Zoom In and Zoom Out (⌘+ and ⌘−) step through how much of
   the monitor you see: the tube only, the screen, the screen and the
-  bezel, the screen and the badge, or the whole monitor.
+  bezel, the screen and the badge, or the whole monitor. On the Mac, the
+  magnifying glass in the title bar has a menu of the five.
 - **Real Size** (⌘0) fills the screen with the monitor shown at the size
   of the real one. Choose it again to go back.
 - **Full screen:** View → Enter Full Screen (⌃⌘F on the Mac, Alt+Enter
@@ -224,7 +229,9 @@ The monitor's controls, its plastic and the room around it are set in
 
 A CRT profile is a saved set of the display settings: everything in
 Settings → Display except CRT Effects. Choose one from View → CRT
-Profile or from the Profile menu in Settings → Display. Profiles can
+Profile, from the Profile menu in Settings → Display or, on the Mac, from
+the screen button in the title bar. On the Mac, Display Settings… in
+the same menus opens Settings → Display. Profiles can
 only be chosen while CRT Effects is on.
 
 Four profiles come with Juku. They cannot be changed.

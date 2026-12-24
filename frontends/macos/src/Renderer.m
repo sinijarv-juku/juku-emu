@@ -7,6 +7,7 @@
 
 #import "Core.m"
 #import "Settings.m"
+#import "Strings.m"
 #import "../../shared/CRTShared.h"
 
 #define kInFlightFrames 3
@@ -334,6 +335,14 @@ static int environment(void)
 static int zoomLevel(void)
 {
     return (int)MIN(MAX(settingInteger(kSettingZoom), 0), kZoomLevels - 1);
+}
+
+// Their names, in the order of the setting's values (core/src/crt.rs,
+// ZOOM_MARGINS).
+static NSArray<NSString *> *zoomTitles(void)
+{
+    return @[localized(@"Tube Only"), localized(@"Screen"), localized(@"Screen and Bezel"), localized(@"Screen and Badge"),
+             localized(@"Whole Monitor")];
 }
 
 // The room left around the tube with the current settings: Zoom's, or none

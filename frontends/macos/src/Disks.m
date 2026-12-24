@@ -19,6 +19,8 @@ enum {
 @interface DiskDrives: NSObject<NSMenuDelegate>
 
 - (instancetype)initWithMachine:(JukuMachine *)machine;
+// Called after a disk went in or out, was saved or its Write Protect changed.
+@property(nonatomic, copy) void (^changed)(void);
 - (BOOL)hasDisk:(int)drive;
 - (BOOL)isWriteProtected:(int)drive;
 // Puts the image in `url` in the drive, once the disk there may go.
@@ -45,7 +47,8 @@ enum {
 - (NSString *)menuTitleForDrive:(int)drive;
 // The first items of the drive's submenu: a line saying that the disk is
 // not saved to a file and that it is edited, shown when either is so, and
-// a separator under it. Both are kept up to date with the Disks menu.
+// a separator under it. Both are kept up to date as the submenu opens, whose
+// delegate this is too.
 - (NSArray<NSMenuItem *> *)statusItemsForDrive:(int)drive;
 // The files in the drives and their Write Protect are kept in the Drives
 // default, so the next launch starts with them.
@@ -190,6 +193,10 @@ static NSArray<UTType *> *diskImageTypes(void)
     }
 
     setSetting(kSettingDrives, drives);
+
+    if (_changed) {
+        _changed();
+    }
 }
 
 // Called at launch, before the machine runs, so it boots from the disk in A:.
@@ -292,6 +299,13 @@ static NSArray<UTType *> *diskImageTypes(void)
 
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
+    for (int drive = 0; drive < JukuDriveCount; drive++) {
+        if ([_status[drive] menu] == menu) {
+            [self updateStatus:drive];
+            return;
+        }
+    }
+
     for (NSMenuItem *item in [menu itemArray]) {
         if (![item hasSubmenu]) {
             continue;
@@ -300,7 +314,6 @@ static NSArray<UTType *> *diskImageTypes(void)
         int drive = (int)[item tag];
         [item setTitle:[self menuTitleForDrive:drive]];
         [item setToolTip:[_urls[drive] path]];
-        [self updateStatus:drive];
     }
 }
 

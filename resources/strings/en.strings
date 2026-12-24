@@ -54,6 +54,7 @@
 "Show in Finder" = "Show in Finder";
 "Save Profile" = "Save Profile";
 "Save Profile As…" = "Save Profile As…";
+"Display Settings…" = "Display Settings…";
 "Show Profiles in Finder" = "Show Profiles in Finder";
 "Save Profile As" = "Save Profile As";
 "The picture's settings, all but CRT Effects, become a profile of your own." = "The picture's settings, all but CRT Effects, become a profile of your own.";
@@ -70,6 +71,8 @@
 "Night" = "Night";
 "Raster" = "Raster";
 "Whole Monitor" = "Whole Monitor";
+"Zoom Level" = "Zoom Level";
+"No Disk" = "No Disk";
 "Zoom:" = "Zoom:";
 "Restore Zoom with Profile" = "Restore Zoom with Profile";
 "Screen and Badge" = "Screen and Badge";

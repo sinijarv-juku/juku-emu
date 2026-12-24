@@ -11,6 +11,7 @@
 #import "Settings.m"
 #import "Snapshots.m"
 #import "Strings.m"
+#import "TitleBar.m"
 
 // Longest stretch of host time emulated in one tick. Longer gaps (window
 // dragged, machine asleep) are dropped instead of caught up.
@@ -33,7 +34,7 @@ static const double kWarpBusyShare = 0.75;
 static const double kWarpMaxBusy = 0.015;
 static const uint64_t kWarpSlice = 20000;
 
-// The drive letter in the title stays lit this long after a disk command, so
+// A drive's button in the title bar stays lit this long after a disk command, so
 // short commands are visible and a run of sectors does not flicker.
 static const double kDriveLightHold = 0.3;
 
@@ -70,6 +71,8 @@ static const double kCursorIdleSeconds = 3.0;
 // The machine stops; the picture stays on the screen. While a debugger is
 // connected this is the debugger's stop (spec §12.3).
 @property(nonatomic) BOOL paused;
+// The controls in the title bar, which show the drives at work.
+@property(nonatomic) TitleBar *titleBar;
 // The debug server, or NULL when it is off.
 @property(nonatomic) JukuDap *dap;
 // Opens a snapshot for the debugger as the user would; YES if it did.
@@ -763,15 +766,15 @@ static const double kCursorIdleSeconds = 3.0;
     [self updateTitle];
 }
 
-// Title: "Juku", plus a lit letter per busy drive ("Juku — A●"). Subtitle:
-// how to release the mouse, a note, or the debugger and the paused or warp
-// state ("Debugging · Paused").
+// The title bar: the drives at work, and the subtitle, which is how to
+// release the mouse, a note, or the debugger and the paused or warp state
+// ("Debugging · Paused").
 - (void)updateTitle
 {
     NSWindow *window = [self window];
     CFTimeInterval now = CACurrentMediaTime();
     uint8_t activity = juku_drive_activity(_machine);
-    NSMutableArray<NSString *> *lights = [NSMutableArray array];
+    uint8_t lit = 0;
 
     for (int drive = 0; drive < 2; drive++) {
         if (activity & (1 << drive)) {
@@ -779,16 +782,11 @@ static const double kCursorIdleSeconds = 3.0;
         }
 
         if (now < _driveLitUntil[drive]) {
-            [lights addObject:drive == 0 ? @"A●" : @"B●"];
+            lit |= 1 << drive;
         }
     }
 
-    NSString *title = localized(@"Window");
-
-    if ([lights count] > 0) {
-        title = [NSString stringWithFormat:@"%@ — %@", title, [lights componentsJoinedByString:@" "]];
-    }
-
+    [_titleBar setBusyDrives:lit];
     NSString *subtitle = @"";
 
     if (_mouseCaptured) {
@@ -811,10 +809,6 @@ static const double kCursorIdleSeconds = 3.0;
         }
 
         subtitle = [states componentsJoinedByString:@" · "];
-    }
-
-    if (![[window title] isEqualToString:title]) {
-        [window setTitle:title];
     }
 
     if (![[window subtitle] isEqualToString:subtitle]) {

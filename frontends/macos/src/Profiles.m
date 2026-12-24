@@ -447,6 +447,8 @@ static void showProfilesFolder(void)
     [[menu addItemWithTitle:localized(@"Save Profile") action:@selector(saveProfile:) keyEquivalent:@""] setTarget:self];
     [[menu addItemWithTitle:localized(@"Save Profile As…") action:@selector(saveProfileAs:) keyEquivalent:@""] setTarget:self];
     [[menu addItemWithTitle:localized(@"Show Profiles in Finder") action:@selector(showProfiles:) keyEquivalent:@""] setTarget:self];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:localized(@"Display Settings…") action:@selector(showDisplaySettings:) keyEquivalent:@""];
 }
 
 // Profiles are chosen and saved only with CRT Effects on, which is what

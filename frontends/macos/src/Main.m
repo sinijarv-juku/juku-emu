@@ -13,6 +13,7 @@
 #import "SettingsWindow.m"
 #import "Snapshots.m"
 #import "Strings.m"
+#import "TitleBar.m"
 #import "EmuView.m"
 
 @interface AppDelegate: NSObject<NSApplicationDelegate, NSWindowDelegate>
@@ -30,6 +31,7 @@
     SettingsWindow *_settingsWindow;
     KeyboardWindow *_keyboardWindow;
     PrinterWindow *_printerWindow;
+    TitleBar *_titleBar;
     JukuDap *_dap;              // the debug server, or NULL (spec §12.3)
     uint16_t _dapPort;          // its port
     uint16_t _dapArgPort;       // --debug-server[=port] on the command line, or 0
@@ -46,7 +48,7 @@ static NSMenuItem *addMenuItem(NSMenu *menu, NSString *title, SEL action, NSStri
 static const int kMinWindowHalves = 2;
 static const int kMaxWindowHalves = 6;
 
-static void createMenubar(DiskDrives *disks)
+static void createMenubar(DiskDrives *disks, TitleBar *titleBar)
 {
     NSMenu *mainMenu = [[NSMenu alloc] initWithTitle:@"Main Menu"];
 
@@ -115,6 +117,7 @@ static void createMenubar(DiskDrives *disks)
         NSMenuItem *driveItem = [disksMenu addItemWithTitle:[disks menuTitleForDrive:drive] action:NULL keyEquivalent:@""];
         [driveItem setTag:drive];
         NSMenu *driveMenu = [[NSMenu alloc] initWithTitle:[driveItem title]];
+        [driveMenu setDelegate:disks];
 
         for (NSMenuItem *item in [disks statusItemsForDrive:drive]) {
             [driveMenu addItem:item];
@@ -139,6 +142,7 @@ static void createMenubar(DiskDrives *disks)
         [driveMenu addItem:[NSMenuItem separatorItem]];
         [addMenuItem(driveMenu, @"Write Protect", @selector(toggleWriteProtect:), @"") setTag:drive];
         [disksMenu setSubmenu:driveMenu forItem:driveItem];
+        [titleBar setMenu:driveMenu forDrive:drive];
     }
 
     [disksMenu addItem:[NSMenuItem separatorItem]];
@@ -161,6 +165,7 @@ static void createMenubar(DiskDrives *disks)
     profileMenu = [[ProfileMenu alloc] init];
     NSMenuItem *profileItem = addMenuItem(viewMenu, @"CRT Profile", NULL, @"");
     [profileItem setSubmenu:[profileMenu menu]];
+    [titleBar setProfileMenu:[profileMenu menu]];
     // Zoom In and Out step through the Zoom setting (Renderer.m). EmuView
     // takes their keys by the keycaps' characters, + (or =) and −; the menu
     // shows them as they are, not as a keyboard layout would move them.
@@ -230,12 +235,14 @@ static BOOL windowFits(NSWindow *window, NSSize size)
     return frame.size.width <= visible.width && frame.size.height <= visible.height;
 }
 
-static NSWindow *createWindow(JukuMachine *machine, const JukuAudio *audio, DiskDrives *disks)
+static NSWindow *createWindow(JukuMachine *machine, const JukuAudio *audio, DiskDrives *disks, TitleBar *titleBar)
 {
     NSWindowStyleMask styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                   NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
     NSRect contentRect = { NSZeroPoint, contentSizeForHalves(kMinWindowHalves, tubeMargins()) };
     NSWindow *window = [[NSWindow alloc] initWithContentRect:contentRect styleMask:styleMask backing:NSBackingStoreBuffered defer:YES];
+    // Before the sizes below: it makes the title bar taller.
+    [titleBar addToWindow:window];
 
     // It opens at the largest size that fits on the screen.
     for (int halves = kMaxWindowHalves; halves > kMinWindowHalves; halves--) {
@@ -261,6 +268,7 @@ static NSWindow *createWindow(JukuMachine *machine, const JukuAudio *audio, Disk
     }
 
     EmuView *view = [[EmuView alloc] initWithFrame:contentRect machine:machine audio:audio renderer:renderer disks:disks];
+    [view setTitleBar:titleBar];
     [window setContentView:view];
     [window makeFirstResponder:view];
 
@@ -406,14 +414,24 @@ static void fatalError(NSString *message)
     [_disks toggleWriteProtect:(int)[sender tag]];
 }
 
-- (void)showSettings:(id)sender
+- (SettingsWindow *)settingsWindow
 {
     if (!_settingsWindow) {
         _settingsWindow = [[SettingsWindow alloc] init];
         [_settingsWindow setKeyClickAvailable:_keyClickAvailable];
     }
 
-    [_settingsWindow show];
+    return _settingsWindow;
+}
+
+- (void)showSettings:(id)sender
+{
+    [[self settingsWindow] show];
+}
+
+- (void)showDisplaySettings:(id)sender
+{
+    [[self settingsWindow] showDisplay];
 }
 
 - (void)selectSystemRom:(NSMenuItem *)sender
@@ -826,6 +844,7 @@ static void fatalError(NSString *message)
     juku_set_printer_sounds_volume(_machine, (float)settingDouble(kSettingPrinterSoundsVolume));
     juku_set_printer_sounds_width(_machine, (float)settingDouble(kSettingPrinterSoundsWidth));
     juku_set_t32_fast_clock(_machine, settingBool(kSettingT32FastClock));
+    [_titleBar update];
     [self applyDebugger];
 }
 
@@ -929,6 +948,12 @@ static void fatalError(NSString *message)
         [[self emuView] setRealSize:NO];
         setSetting(kSettingZoom, @(MIN(zoomLevel() + 1, kZoomLevels - 1)));
     }
+}
+
+- (void)selectZoom:(NSMenuItem *)sender
+{
+    [[self emuView] setRealSize:NO];
+    setSetting(kSettingZoom, @([sender tag]));
 }
 
 // Real Size shows the monitor as large as it is, in full screen: it takes
@@ -1044,6 +1069,13 @@ static void fatalError(NSString *message)
         return settingBool(kSettingCRTEffects) && zoomLevel() < kZoomLevels - 1;
     }
 
+    // No level is checked while Real Size is shown in place of it.
+    if ([item action] == @selector(selectZoom:)) {
+        BOOL current = zoomLevel() == [item tag] && ![[self emuView] realSize];
+        [item setState:current ? NSControlStateValueOn : NSControlStateValueOff];
+        return settingBool(kSettingCRTEffects);
+    }
+
     if ([item action] == @selector(toggleCRTEffects:)) {
         [item setState:settingBool(kSettingCRTEffects) ? NSControlStateValueOn : NSControlStateValueOff];
         return YES;
@@ -1124,8 +1156,9 @@ static void fatalError(NSString *message)
     _printerWindow = [[PrinterWindow alloc] initWithMachine:_machine];
     _disks = [[DiskDrives alloc] initWithMachine:_machine];
     [_disks restoreDrives];
-    createMenubar(_disks);
-    _window = createWindow(_machine, _audioOutput ? _audio : NULL, _disks);
+    _titleBar = [[TitleBar alloc] initWithDisks:_disks];
+    createMenubar(_disks, _titleBar);
+    _window = createWindow(_machine, _audioOutput ? _audio : NULL, _disks, _titleBar);
 
     if (!_window) {
         fatalError(@"Metal is not available.");
@@ -1188,6 +1221,12 @@ static void fatalError(NSString *message)
 }
 
 // Closing the window quits, so the disks are asked about before it goes.
+// In full screen the title bar's controls hide with the menu bar.
+- (NSApplicationPresentationOptions)window:(NSWindow *)window willUseFullScreenPresentationOptions:(NSApplicationPresentationOptions)options
+{
+    return options | NSApplicationPresentationAutoHideToolbar;
+}
+
 - (BOOL)windowShouldClose:(NSWindow *)window
 {
     [NSApp terminate:window];
