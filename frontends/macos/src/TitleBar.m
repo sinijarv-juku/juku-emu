@@ -130,6 +130,30 @@ static NSImage *menuImage(NSString *name)
     NSPoint under = NSMakePoint(0, [_button isFlipped] ? NSMaxY([_button bounds]) + 6 : -6);
     [_opens popUpMenuPositioningItem:nil atLocation:under inView:_button];
     [_button highlight:NO];
+    [self openClickedButton];
+}
+
+// A click on another button while the menu is open opens that one's: AppKit
+// takes the click for closing the menu alone.
+- (void)openClickedButton
+{
+    NSEvent *event = [NSApp currentEvent];
+    BOOL click = [event type] == NSEventTypeLeftMouseDown || [event type] == NSEventTypeLeftMouseUp;
+
+    if (!click || [event window] != [_button window]) {
+        return;
+    }
+
+    for (NSToolbarItem *item in [[self toolbar] visibleItems]) {
+        MenuButton *other = [item isKindOfClass:[MenuButton class]] && item != self && [item isEnabled] ? (MenuButton *)item : nil;
+
+        if (other && NSPointInRect([other->_button convertPoint:[event locationInWindow] fromView:nil], [other->_button bounds])) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [other open:other->_button];
+            });
+            return;
+        }
+    }
 }
 
 - (void)openAtPointer:(NSMenuItem *)sender

@@ -39,7 +39,7 @@ const MIN_DRAW_INTERVAL: f64 = 0.012;
 // With no new Juku frames, the fade is drawn at this interval instead.
 const IDLE_DRAW_INTERVAL: f64 = 0.03;
 
-// The drive letter in the title stays lit this long after a disk command, so
+// A drive's light stays lit this long after a disk command, so
 // that a short one is seen and a run of them does not flicker.
 const DRIVE_LIGHT_HOLD: f64 = 0.3;
 
@@ -449,19 +449,26 @@ impl Emu {
         Ok(())
     }
 
-    /// The window's title: "Juku", plus a lit letter for each busy drive,
-    /// "Juku — A●" (spec §6.2), then what the Mac shows as the subtitle.
-    pub fn title(&mut self) -> String {
+    /// The drives at work, for their lights.
+    pub fn busy_drives(&mut self) -> [bool; DRIVES] {
         let now = self.now();
-        let mut title = localized("Window").to_string();
-        let mut separator = " — ";
-
-        for (drive, light) in ["A●", "B●"].into_iter().enumerate() {
+        std::array::from_fn(|drive| {
             if self.machine.drive_active(drive) {
                 self.drive_lit_until[drive] = now + DRIVE_LIGHT_HOLD;
             }
 
-            if now < self.drive_lit_until[drive] {
+            now < self.drive_lit_until[drive]
+        })
+    }
+
+    /// The window's title and subtitle (spec §6.2). The title is "Juku", plus
+    /// a lit letter for each of the drives in `lights`, "Juku — A●".
+    pub fn title(&self, lights: [bool; DRIVES]) -> (String, String) {
+        let mut title = localized("Window").to_string();
+        let mut separator = " — ";
+
+        for (light, lit) in ["A●", "B●"].into_iter().zip(lights) {
+            if lit {
                 title += separator;
                 title += light;
                 separator = " ";
@@ -470,7 +477,7 @@ impl Emu {
 
         let subtitle = if self.mouse.captured {
             localized("Press Alt+M to release the mouse").to_string()
-        } else if now < self.note_until {
+        } else if self.now() < self.note_until {
             self.note.to_string()
         } else {
             // "Debugging · Paused", as the Mac's subtitle.
@@ -485,10 +492,10 @@ impl Emu {
             debugging.into_iter().chain(running).collect::<Vec<_>>().join(" · ")
         };
 
-        if subtitle.is_empty() { title } else { format!("{title} — {subtitle}") }
+        (title, subtitle)
     }
 
-    /// Shows `note` in the title for a moment.
+    /// Shows `note` in the subtitle for a moment.
     pub fn show_note(&mut self, note: &'static str) {
         self.note = note;
         self.note_until = self.now() + NOTE_SECONDS;

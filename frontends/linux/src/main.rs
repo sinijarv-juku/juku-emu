@@ -27,6 +27,7 @@ mod renderer;
 mod settings_window;
 mod snapshots;
 mod strings;
+mod title_bar;
 mod tool_window;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -51,6 +52,7 @@ use printer_window::PrinterWindow;
 use renderer::Renderer;
 use settings_window::SettingsWindow;
 use strings::localized;
+use title_bar::TitleBar;
 
 const APP_ID: &str = "io.github.sinijarv-juku.juku-emu";
 
@@ -85,10 +87,12 @@ pub struct App {
     area: gtk::GLArea,
     header: gtk::HeaderBar,
     menu_bar: gtk::PopoverMenuBar,
+    title_bar: TitleBar,
     /// The bar of full screen, where the header bar is hidden, and its menu
-    /// bar.
+    /// bar and buttons.
     full_screen_bar: gtk::CenterBox,
     full_screen_menu_bar: gtk::PopoverMenuBar,
+    full_screen_buttons: TitleBar,
     menus: Menus,
     capture: RefCell<Option<Capture>>, // the mouse, while it is captured
     /// The cursor's place in the picture, and when it last moved.
@@ -217,7 +221,10 @@ impl App {
 
     /// Steps through the Zoom setting's levels.
     fn zoom(&self, step: i32) {
-        let zoom = settings::crt_settings().zoom.saturating_add_signed(step).min(ZOOM_LEVELS - 1);
+        self.set_zoom(settings::crt_settings().zoom.saturating_add_signed(step).min(ZOOM_LEVELS - 1));
+    }
+
+    fn set_zoom(&self, zoom: u32) {
         self.leave_real_size();
         settings::set_u32_setting(settings::CRT_ZOOM, zoom);
         self.settings_changed();
@@ -456,6 +463,15 @@ impl App {
         self.settings_window.get_or_init(|| SettingsWindow::new(self)).show();
     }
 
+    fn show_display_settings(self: &Rc<Self>) {
+        self.settings_window.get_or_init(|| SettingsWindow::new(self)).show_display();
+    }
+
+    /// The buttons in the header bar, and those of full screen.
+    fn title_bars(&self) -> [&TitleBar; 2] {
+        [&self.title_bar, &self.full_screen_buttons]
+    }
+
     /// Runs and shows the machine, on each tick of the frame clock.
     fn tick(&self) {
         // The guest Caps Lock follows the host's (spec §6.4).
@@ -464,7 +480,8 @@ impl App {
 
         // GTK is called with the emulator let go: it may call back.
         let movement = self.capture.borrow_mut().as_mut().map(Capture::take_movement);
-        let (now, draw, title, drives) = {
+        let drives_shown = self.title_bar.shows_drives();
+        let (now, draw, busy, (title, subtitle), drives) = {
             let mut emu = self.emu.borrow_mut();
 
             if let Some(movement) = movement {
@@ -472,12 +489,21 @@ impl App {
             }
 
             emu.machine.set_caps_lock(caps);
-            (emu.now(), emu.tick(), emu.title(), [0, 1].map(|drive| emu.drive_state(drive)))
+            let draw = emu.tick();
+            let busy = emu.busy_drives();
+            // The title has the lights where the buttons have no room.
+            let title = emu.title(if drives_shown { [false; DRIVES] } else { busy });
+            (emu.now(), draw, busy, title, [0, 1].map(|drive| emu.drive_state(drive)))
         };
+        self.title_bars().iter().for_each(|bar| bar.set_busy(busy));
 
         if draw {
             self.area.queue_render();
         }
+
+        self.title_bar.set_title(&title, &subtitle);
+        // The desktop shows it in its list of windows.
+        let title = if subtitle.is_empty() { title } else { format!("{title} — {subtitle}") };
 
         if self.window.title().is_none_or(|t| t != title) {
             self.window.set_title(Some(&title));
@@ -498,9 +524,44 @@ impl App {
         }
     }
 
-    /// True while a menu of a menu bar is open.
+    /// True while a menu of a menu bar or of a button beside it is open.
     fn menu_open(&self) -> bool {
-        menu_open(self.menu_bar.upcast_ref()) || menu_open(self.full_screen_menu_bar.upcast_ref())
+        menu_open(self.menu_bar.upcast_ref())
+            || menu_open(self.full_screen_menu_bar.upcast_ref())
+            || self.title_bars().iter().any(|bar| bar.menu_open())
+    }
+
+    /// The buttons and the menu bars' items that open a menu.
+    fn menu_openers(&self) -> Vec<gtk::Widget> {
+        let bars = [&self.menu_bar, &self.full_screen_menu_bar];
+        let items = bars.into_iter().flat_map(|bar| children(bar.upcast_ref()));
+        items.chain(self.title_bars().into_iter().flat_map(TitleBar::buttons)).collect()
+    }
+
+    /// The menu of `closed` has closed. If a click on another button or title
+    /// closed it, that one's menu opens: GTK takes the click for closing the
+    /// menu alone.
+    fn open_clicked_menu(&self, closed: &gtk::Widget) {
+        let Some((seat, surface)) = RootExt::display(&self.window).default_seat().zip(self.window.surface()) else {
+            return;
+        };
+
+        if self.menu_open() || last_used(seat.keyboard()) > last_used(seat.pointer()) {
+            return;
+        }
+
+        let Some((x, y, _)) = seat.pointer().and_then(|pointer| surface.device_position(&pointer)) else {
+            return;
+        };
+        let (left, top) = self.window.surface_transform();
+        let clicked = self.window.pick(x - left, y - top, gtk::PickFlags::DEFAULT);
+        let opener = clicked.and_then(|w| self.menu_openers().into_iter().find(|opener| w == *opener || w.is_ancestor(opener)));
+
+        match opener.filter(|opener| opener != closed) {
+            Some(opener) if opener.is::<gtk::MenuButton>() => opener.downcast_ref::<gtk::MenuButton>().unwrap().popup(),
+            Some(opener) => _ = opener.activate(),
+            None => {}
+        }
     }
 
     /// Ends the app, whichever of its other windows are open.
@@ -617,6 +678,30 @@ fn menu_open_in(item: &gtk::Widget) -> bool {
     children(item).any(|w| w.is::<gtk::Popover>() && w.is_visible())
 }
 
+/// When a device of the seat was last used.
+fn last_used(device: Option<gdk::Device>) -> u32 {
+    device.map_or(0, |d| d.timestamp())
+}
+
+/// Has a click on another button or title, while a menu is open, open that
+/// one's.
+fn connect_clicked_menus(app: &Rc<App>) {
+    for opener in app.menu_openers() {
+        for menu in children(&opener).filter_map(|w| w.downcast::<gtk::Popover>().ok()) {
+            let (app, opener) = (Rc::downgrade(app), opener.downgrade());
+            menu.connect_closed(move |_| {
+                // Once GTK is done with closing it.
+                let (app, opener) = (app.clone(), opener.clone());
+                glib::idle_add_local_once(move || {
+                    if let (Some(app), Some(opener)) = (app.upgrade(), opener.upgrade()) {
+                        app.open_clicked_menu(&opener);
+                    }
+                });
+            });
+        }
+    }
+}
+
 /// Has the open menu of `bar` follow the pointer to every other item. GTK
 /// does this itself, but not for the item whose menu a command was last
 /// chosen from: it takes the pointer as still in that menu, which is part of
@@ -665,7 +750,6 @@ fn clear_highlight(menu: &gtk::PopoverMenu) {
     let Some(seat) = menu.display().default_seat() else {
         return;
     };
-    let last_used = |device: Option<gdk::Device>| device.map_or(0, |d| d.timestamp());
 
     if last_used(seat.keyboard()) > last_used(seat.pointer()) {
         return;
@@ -730,12 +814,19 @@ fn build_app(application: &gtk::Application) -> Rc<App> {
     let header = gtk::HeaderBar::new();
     let menu_bar = gtk::PopoverMenuBar::from_model(Some(&menus.bar));
     header.pack_start(&menu_bar);
+    let title_bar = TitleBar::new(&menus.profiles, &menus.zoom_levels);
+    header.pack_end(&title_bar.widget);
+    header.set_title_widget(Some(&title_bar.title));
     // In full screen too, GNOME keeps menus off the place of its top panel
     // and Ubuntu's of its dock at the side: it moves a menu that would be
     // there, and makes it lower. So the bar is as high as a header bar, which
     // is more than the panel, and its menus are in the middle.
     let full_screen_menu_bar = gtk::PopoverMenuBar::from_model(Some(&menus.bar));
-    let full_screen_bar = gtk::CenterBox::builder().center_widget(&full_screen_menu_bar).valign(gtk::Align::Start).visible(false).build();
+    let full_screen_buttons = TitleBar::new(&menus.profiles, &menus.zoom_levels);
+    let full_screen_controls = gtk::Box::builder().spacing(12).build();
+    full_screen_controls.append(&full_screen_menu_bar);
+    full_screen_controls.append(&full_screen_buttons.widget);
+    let full_screen_bar = gtk::CenterBox::builder().center_widget(&full_screen_controls).valign(gtk::Align::Start).visible(false).build();
     full_screen_bar.add_css_class("background");
     connect_menu_bar(&menu_bar);
     connect_menu_bar(&full_screen_menu_bar);
@@ -754,8 +845,10 @@ fn build_app(application: &gtk::Application) -> Rc<App> {
         area,
         header,
         menu_bar,
+        title_bar,
         full_screen_bar,
         full_screen_menu_bar,
+        full_screen_buttons,
         menus,
         capture: RefCell::new(None),
         cursor: Cell::new((0.0, f64::MAX)),
@@ -776,6 +869,7 @@ fn build_app(application: &gtk::Application) -> Rc<App> {
     connect_keyboard(&app);
     connect_mouse(&app);
     connect_drop(&app);
+    connect_clicked_menus(&app);
 
     // The desktop tells how much room it has each time it sizes the window.
     app.window.connect_realize({

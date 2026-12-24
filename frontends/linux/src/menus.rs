@@ -12,6 +12,7 @@ use gtk::{gdk, gio, glib};
 use juku::crt::ZOOM_LEVELS;
 use juku_frontend::drives::DRIVES;
 use juku_frontend::roms::SYSTEM_ROMS;
+use juku_frontend::settings_form::ZOOM_CHOICES;
 use juku_frontend::settings::{self, EXPANSION_ROM, EXPANSION_ROM_FILE, SYSTEM_ROM, SYSTEM_ROM_FILE};
 use juku_frontend::{profiles, recent_disks, snapshot_files};
 
@@ -19,7 +20,7 @@ use crate::WINDOW_HALVES;
 use crate::keyboard_window::KeyboardWindow;
 use crate::printer_window::PrinterWindow;
 use crate::settings_window::rom_file;
-use crate::strings::{menu_text, menu_title};
+use crate::strings::{localized, menu_text, menu_title};
 use crate::{App, dialogs, disks, keymap, snapshots};
 
 /// What the Disks menu shows of a drive.
@@ -37,7 +38,9 @@ pub struct Menus {
     disks: gio::Menu,
     system_roms: gio::Menu,
     expansion_roms: gio::Menu,
-    profiles: gio::Menu,
+    pub profiles: gio::Menu,
+    /// The Zoom setting's levels, for the button in the header bar.
+    pub zoom_levels: gio::Menu,
     /// Its item's title says what it does.
     full_screen: gio::Menu,
     recent: [gio::Menu; DRIVES],
@@ -160,6 +163,12 @@ impl Menus {
         add_item(&picture, "Zoom In", "zoom-in", Some("<Alt>plus"));
         add_item(&picture, "Zoom Out", "zoom-out", Some("<Alt>minus"));
         add_item(&picture, "Real Size", "real-size", Some("<Alt>0"));
+        let zoom_levels = gio::Menu::new();
+
+        for (title, level) in ZOOM_CHOICES {
+            add_choice(&zoom_levels, &menu_text(localized(title)), "zoom-level", level as i32);
+        }
+
         let sizes = section(&view);
 
         // 1.5× in English, 1,5× in Estonian: with the region's decimal mark.
@@ -177,6 +186,7 @@ impl Menus {
             system_roms,
             expansion_roms,
             profiles,
+            zoom_levels,
             full_screen,
             recent: [gio::Menu::new(), gio::Menu::new()],
             recent_images: RefCell::default(),
@@ -194,7 +204,7 @@ impl Menus {
     /// has changed.
     pub fn show(&self, app: &App, drives: [DriveState; DRIVES]) {
         if self.drives.borrow().as_ref() != Some(&drives) {
-            self.show_drives(&app.window, drives);
+            self.show_drives(app, drives);
             self.set_stale(); // Recent Images
         }
 
@@ -202,9 +212,9 @@ impl Menus {
             self.refresh(app);
         }
 
-        let (paused, warp, captured) = {
+        let (paused, warp, captured, zoom) = {
             let emu = app.emu.borrow();
-            (emu.paused(), emu.warp(), emu.mouse_captured())
+            (emu.paused(), emu.warp(), emu.mouse_captured(), emu.crt.zoom as i32)
         };
         let states = [
             ("pause", paused.to_variant()),
@@ -213,6 +223,8 @@ impl Menus {
             ("keyboard", app.keyboard_window.get().is_some_and(|w| w.visible()).to_variant()),
             ("printer", app.printer_window.get().is_some_and(|w| w.visible()).to_variant()),
             ("real-size", app.real_size.get().to_variant()),
+            // None of the levels while Real Size is shown.
+            ("zoom-level", if app.real_size.get() { -1 } else { zoom }.to_variant()),
         ];
 
         for (name, state) in states {
@@ -238,13 +250,16 @@ impl Menus {
         }
     }
 
-    fn show_drives(&self, window: &gtk::ApplicationWindow, states: [DriveState; DRIVES]) {
+    fn show_drives(&self, app: &App, states: [DriveState; DRIVES]) {
+        let window = &app.window;
         self.disks.remove_all();
 
         for (drive, state) in states.iter().enumerate() {
             let letter = ["_A:", "_B:"][drive];
             let title = state.label.as_ref().map_or_else(|| letter.to_string(), |label| format!("{letter} {}", menu_text(label)));
-            self.disks.append_submenu(Some(&title), &drive_menu(drive, state, &self.recent[drive]));
+            let menu = drive_menu(drive, state, &self.recent[drive]);
+            self.disks.append_submenu(Some(&title), &menu);
+            app.title_bars().iter().for_each(|bar| bar.set_drive(drive, state, &menu));
 
             for name in ["save-disk", "eject", "write-protect"] {
                 action(window, &drive_action(name, drive)).set_enabled(state.label.is_some());
@@ -312,13 +327,17 @@ impl Menus {
         add_item(&files, "Save Profile", "save-profile", None);
         add_item(&files, "Save Profile As…", "save-profile-as", None);
         add_item(&files, "Open Profiles Folder", "show-profiles", None);
+        add_item(&section(&self.profiles), "Display Settings…", "display-settings", None);
         action("crt-profile").set_state(&name.to_variant());
         action("crt-profile").set_enabled(crt.crt_effects);
         action("save-profile").set_enabled(crt.crt_effects && profiles::can_save());
         action("save-profile-as").set_enabled(crt.crt_effects);
 
+        app.title_bars().iter().for_each(|bar| bar.set_crt_effects(crt.crt_effects));
+
         // Zoom frames the CRT picture.
         action("crt-effects").set_state(&crt.crt_effects.to_variant());
+        action("zoom-level").set_enabled(crt.crt_effects);
         action("zoom-in").set_enabled(crt.crt_effects && crt.zoom > 0);
         action("zoom-out").set_enabled(crt.crt_effects && crt.zoom < ZOOM_LEVELS - 1);
 
@@ -391,6 +410,7 @@ pub fn add_actions(app: &Rc<App>) {
 
     command("about", |app| dialogs::show_about(app));
     command("settings", |app| app.show_settings());
+    command("display-settings", |app| app.show_display_settings());
     command("quit", |app| app.window.close());
 
     // Warm, like the hardware button, and cold.
@@ -466,6 +486,12 @@ pub fn add_actions(app: &Rc<App>) {
     // Zoom In shows less of the monitor round the tube, Zoom Out more.
     command("zoom-in", |app| app.zoom(-1));
     command("zoom-out", |app| app.zoom(1));
+    let level = |app: &Rc<App>, level: Option<&glib::Variant>| {
+        if let Some(level) = level.and_then(|l| l.get::<i32>()) {
+            app.set_zoom(level as u32);
+        }
+    };
+    add("zoom-level", Some(glib::VariantTy::INT32), Some(0.to_variant()), Box::new(level));
     toggle("real-size", |app| app.toggle_real_size());
 
     for halves in WINDOW_HALVES {

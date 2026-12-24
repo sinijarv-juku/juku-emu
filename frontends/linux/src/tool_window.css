@@ -1,6 +1,10 @@
 /* libadwaita draws a line under a menu bar, which here is in the header bar. */
 headerbar menubar { box-shadow: none; }
 
+/* The emulator window's title and subtitle: narrow enough for the title at
+   1×, and low enough for the header bar to stay as high with a subtitle. */
+.window-title > label { padding: 0 4px; margin: -1px 0; }
+
 /* The Keyboard window's info strip. */
 .key-name { font-size: 1.1em; font-weight: 600; }
 .key-meta { font-size: 0.9em; }

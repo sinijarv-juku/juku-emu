@@ -42,6 +42,7 @@ struct RowWidgets {
 
 pub struct SettingsWindow {
     window: gtk::Window,
+    stack: gtk::Stack,
     app: Weak<App>,
     rows: Vec<RowWidgets>,
     /// Save As…, beside Save.
@@ -186,6 +187,7 @@ impl SettingsWindow {
 
             SettingsWindow {
                 window,
+                stack,
                 app: Rc::downgrade(app),
                 rows,
                 save_as,
@@ -204,6 +206,12 @@ impl SettingsWindow {
     pub fn show(&self) {
         self.refresh();
         self.window.present();
+    }
+
+    /// The window on the Display pane.
+    pub fn show_display(&self) {
+        self.stack.set_visible_child_name(PANES[DISPLAY]);
+        self.show();
     }
 
     /// Runs `f` once the signal that asks for it has been handled: it may
