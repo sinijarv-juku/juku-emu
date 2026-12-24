@@ -498,12 +498,9 @@ impl App {
         }
     }
 
-    /// True while a menu of a menu bar is open: each of its items holds its
-    /// menu as a popover.
+    /// True while a menu of a menu bar is open.
     fn menu_open(&self) -> bool {
-        let children = |w: &gtk::Widget| std::iter::successors(w.first_child(), |child| child.next_sibling());
-        let open = |bar: &gtk::PopoverMenuBar| children(bar.upcast_ref()).any(|item| children(&item).any(|w| w.is::<gtk::Popover>() && w.is_visible()));
-        open(&self.menu_bar) || open(&self.full_screen_menu_bar)
+        menu_open(self.menu_bar.upcast_ref()) || menu_open(self.full_screen_menu_bar.upcast_ref())
     }
 
     /// Ends the app, whichever of its other windows are open.
@@ -606,6 +603,115 @@ impl App {
     }
 }
 
+fn children(widget: &gtk::Widget) -> impl Iterator<Item = gtk::Widget> + use<> {
+    std::iter::successors(widget.first_child(), |child| child.next_sibling())
+}
+
+/// True while a menu of `bar` is open: each of its items holds its menu as a
+/// popover.
+fn menu_open(bar: &gtk::Widget) -> bool {
+    children(bar).any(|item| menu_open_in(&item))
+}
+
+fn menu_open_in(item: &gtk::Widget) -> bool {
+    children(item).any(|w| w.is::<gtk::Popover>() && w.is_visible())
+}
+
+/// Has the open menu of `bar` follow the pointer to every other item. GTK
+/// does this itself, but not for the item whose menu a command was last
+/// chosen from: it takes the pointer as still in that menu, which is part of
+/// the item, and so does not see it come back. Here the item and its title
+/// are watched each on its own, without the menu.
+fn connect_menu_bar(bar: &gtk::PopoverMenuBar) {
+    for item in children(bar.upcast_ref()) {
+        for menu in children(&item).filter_map(|w| w.downcast::<gtk::PopoverMenu>().ok()) {
+            menu.set_focusable(true);
+            menu.connect_show(clear_highlight);
+            connect_side_arrows(&menu);
+        }
+
+        for part in children(&item).filter(|w| !w.is::<gtk::Popover>()).chain([item.clone()]) {
+            let motion = gtk::EventControllerMotion::new();
+            let item = item.downgrade();
+            motion.connect_is_pointer_notify(move |motion| {
+                if !motion.is_pointer() {
+                    return;
+                }
+
+                // Once GTK is done with the pointer's move: a menu opened in
+                // the middle of it opens before the other one has closed, and
+                // the desktop refuses it.
+                let (motion, item) = (motion.downgrade(), item.clone());
+                glib::idle_add_local_once(move || {
+                    let (Some(motion), Some(item)) = (motion.upgrade(), item.upgrade()) else {
+                        return;
+                    };
+
+                    if motion.is_pointer() && !menu_open_in(&item) && item.parent().is_some_and(|bar| menu_open(&bar)) {
+                        item.activate(); // closes the other menu
+                    }
+                });
+            });
+            part.add_controller(motion);
+        }
+    }
+}
+
+/// Takes the highlight off the first item of `menu`, which has just been
+/// opened, unless a key opened it. GTK puts it there for the arrow keys, and
+/// takes it off when the button that opened the menu is let go, which is
+/// seen as a flash.
+fn clear_highlight(menu: &gtk::PopoverMenu) {
+    let Some(seat) = menu.display().default_seat() else {
+        return;
+    };
+    let last_used = |device: Option<gdk::Device>| device.map_or(0, |d| d.timestamp());
+
+    if last_used(seat.keyboard()) > last_used(seat.pointer()) {
+        return;
+    }
+
+    // The menu takes the keyboard focus from the item, which would be
+    // highlighted again when the desktop gives the menu the keyboard. The
+    // arrow keys then start from the first item.
+    menu.grab_focus();
+
+    // An item without the pointer takes the menu's highlight off when told
+    // that this has changed. The item last chosen may still believe that it
+    // has the pointer, so any other will do.
+    if let Some(motion) = item_without_pointer(menu.upcast_ref()) {
+        motion.notify("contains-pointer");
+    }
+}
+
+/// Has Left and Right do what they do from the first item of `menu`, which is
+/// to go to the menu beside or open a submenu, also while the menu itself has
+/// the keyboard (`clear_highlight`). They would only go to that item.
+fn connect_side_arrows(menu: &gtk::PopoverMenu) {
+    let keys = gtk::EventControllerKey::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+    keys.connect_key_pressed(|keys, keyval, _, _| {
+        if let Some(menu) = keys.widget().filter(|menu| menu.has_focus() && matches!(keyval, gdk::Key::Left | gdk::Key::Right)) {
+            menu.child_focus(gtk::DirectionType::TabForward);
+        }
+
+        glib::Propagation::Proceed
+    });
+    menu.add_controller(keys);
+}
+
+/// What follows the pointer in an item of a menu, here one that is not under
+/// it. `widget` is the menu or a part of it.
+fn item_without_pointer(widget: &gtk::Widget) -> Option<gtk::EventControllerMotion> {
+    if widget.type_().name() == "GtkModelButton" {
+        let controllers = widget.observe_controllers();
+        return (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i).and_downcast::<gtk::EventControllerMotion>())
+            .find(|motion| !motion.contains_pointer());
+    }
+
+    children(widget).find_map(|child| item_without_pointer(&child))
+}
+
 /// Shows `message` in place of the picture.
 fn fail(area: &gtk::GLArea, message: &str) {
     log!("{message}");
@@ -631,6 +737,8 @@ fn build_app(application: &gtk::Application) -> Rc<App> {
     let full_screen_menu_bar = gtk::PopoverMenuBar::from_model(Some(&menus.bar));
     let full_screen_bar = gtk::CenterBox::builder().center_widget(&full_screen_menu_bar).valign(gtk::Align::Start).visible(false).build();
     full_screen_bar.add_css_class("background");
+    connect_menu_bar(&menu_bar);
+    connect_menu_bar(&full_screen_menu_bar);
     let content = gtk::Overlay::builder().child(&area).build();
     content.add_overlay(&full_screen_bar);
     let window =
